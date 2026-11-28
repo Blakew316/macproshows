@@ -157,6 +157,43 @@ final class PlayerWindow: NSWindowController, NSWindowDelegate {
         a.beginSheetModal(for: w) { [weak self] _ in self?.close() }
     }
 
+    // MARK: For the phone remote (Remote.swift)
+
+    /// Where it is in the film, in seconds from its start.
+    var position: Double {
+        let now = player.currentTime().seconds
+        return offset + (now.isFinite ? now : 0)
+    }
+    var length: Double {
+        if let ms = durationMs { return ms / 1000 }
+        let d = player.currentItem?.duration.seconds ?? 0
+        return d.isFinite ? offset + d : 0
+    }
+    var paused: Bool { return player.rate == 0 }
+    var title: String { return name }
+    var titleKey: String { return titleID }
+
+    func togglePlay() { if player.rate > 0 { player.pause() } else { player.play() } }
+
+    /// To [target] seconds into the film. The Mac Studio's conversion only reaches so far: past it (or before where
+    /// it began), it's started again from there.
+    func seek(to target: Double) {
+        let t = max(0, length > 0 ? min(target, length - 2) : target)
+        let local = t - offset
+        if viaStudio {
+            let reach = player.currentItem?.seekableTimeRanges.map { $0.timeRangeValue }.map { $0.start.seconds + $0.duration.seconds }.max() ?? 0
+            if local < 0 || local > reach {
+                player.pause()
+                lastPos = t
+                open(at: t)
+                return
+            }
+        }
+        player.seek(to: CMTime(seconds: local, preferredTimescale: 600), toleranceBefore: CMTime(seconds: 1, preferredTimescale: 600), toleranceAfter: CMTime(seconds: 1, preferredTimescale: 600))
+    }
+
+    func toggleFullScreen() { window?.toggleFullScreen(nil) }
+
     func windowWillClose(_ notification: Notification) {
         keep()
         player.pause()

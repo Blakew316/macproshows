@@ -13,6 +13,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if Check.on { Check.run(m) }
         Updater.busy = { [weak m] in m?.playing ?? false }
         Updater.start()
+        Remote.start(m)
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { return true }

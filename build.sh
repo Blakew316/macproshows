@@ -1,6 +1,6 @@
 #!/bin/sh
 # Builds Shows.app for macOS 10.13 (High Sierra) on Intel, on a Mac with Xcode: ./build.sh
-# Out: build/Shows.app (ad-hoc signed; on the Mac Pro, right-click > Open the first time).
+# Out: build/Shows.app (signed with the team's development certificate when there is one, else ad hoc).
 set -e
 cd "$(dirname "$0")"
 OUT=build/Shows.app
@@ -22,7 +22,7 @@ d = {}
 for line in open(sys.argv[1]):
     if "=" in line:
         k, v = line.split("=", 1)
-        if k.strip() in ("google.secret", "tmdb.key") and v.strip():
+        if k.strip() in ("google.secret", "tmdb.key", "remote.url", "remote.key") and v.strip():
             d[k.strip()] = v.strip()
 plistlib.dump(d, open(sys.argv[2], "wb"))
 print("keys built in: " + ", ".join(sorted(d)))
@@ -31,5 +31,14 @@ fi
 # High Sierra has no Swift in the system (it came with 10.14.4): the app carries its own.
 xcrun swift-stdlib-tool --copy --platform macosx --scan-executable "$OUT/Contents/MacOS/Shows" \
   --destination "$OUT/Contents/Frameworks" --source-libraries "$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift-5.0/macosx"
-codesign --force --deep --sign - "$OUT"
+# Signed with the team's development certificate when this Mac has one (the one Xcode keeps for the family's apps),
+# so the Mac Pro keeps its permissions (Accessibility, for the phone's trackpad) from one update to the next; an
+# ad-hoc signature, different every build, would lose them. Ad hoc only where there's no certificate.
+ID=$(security find-identity -v -p codesigning 2>/dev/null | awk '/Apple Development/ {print $2; exit}')
+if [ -n "$ID" ] && codesign --force --deep --timestamp=none --sign "$ID" "$OUT" 2>/dev/null; then
+  echo "signed with the development certificate"
+else
+  codesign --force --deep --sign - "$OUT"
+  echo "signed ad hoc"
+fi
 echo "built $OUT"

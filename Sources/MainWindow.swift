@@ -105,6 +105,25 @@ final class MainWindow: NSWindowController, NSWindowDelegate, NSTextFieldDelegat
     private var card: DetailCard?
     /// A film is open (the updater waits for it to close).
     var playing: Bool { return player != nil }
+    /// The film open now, for the phone remote.
+    var playerWindow: PlayerWindow? { return player }
+
+    // MARK: For the phone remote (Remote.swift)
+
+    /// A film plays straight away; a show's card opens (the phone picks the episode with playFile).
+    func remotePlay(_ titleID: String) {
+        guard let t = Library.shared.title(titleID) else { return }
+        playTitle(t)
+    }
+    func remotePlayFile(_ file: String, name: String, titleID: String, from: Double?) {
+        play(file, name: name, titleID: titleID, from: from)
+    }
+    func remoteOpen(_ titleID: String) {
+        guard let t = Library.shared.title(titleID) else { return }
+        window?.makeKeyAndOrderFront(nil)
+        open(t)
+    }
+    func remoteClosePlayer() { player?.close() }
 
     convenience init() {
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 800),
@@ -190,6 +209,7 @@ final class MainWindow: NSWindowController, NSWindowDelegate, NSTextFieldDelegat
         bar.addSubview(status)
 
         Library.shared.onChange = { [weak self] in
+            Remote.libraryChanged()
             guard let self = self, self.stack.isEmpty else { return }
             if let s = self.page as? SearchPage { self.setPage(SearchPage(s.query, open: { [weak self] t in self?.open(t) }), showsBar: true) }
             else { self.openSection(self.kind, keepScroll: true) }
