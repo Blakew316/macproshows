@@ -32,7 +32,7 @@ struct RootView: View {
         TabView(selection: $tab) {
             Tab("Watch", systemImage: "play.tv.fill", value: "watch") { WatchView(open: { opened = $0 }) }
             Tab("Remote", systemImage: "av.remote.fill", value: "remote") { RemoteView() }
-            Tab("Trackpad", systemImage: "hand.point.up.left.fill", value: "trackpad") { TrackpadView() }
+            Tab("Trackpad", systemImage: "rectangle", value: "trackpad") { TrackpadView() }
             Tab("Search", systemImage: "magnifyingglass", value: "search", role: .search) { SearchView(open: { opened = $0 }) }
         }
         .tint(Look.ice)

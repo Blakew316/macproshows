@@ -8,7 +8,6 @@ import UIKit
 struct TrackpadView: View {
     @EnvironmentObject var hub: Hub
     @EnvironmentObject var keyboard: KeyboardModel
-    @State private var used = false
 
     var body: some View {
         VStack(spacing: 16) {
@@ -26,27 +25,20 @@ struct TrackpadView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .glassEffect(.regular, in: .rect(cornerRadius: 18))
             }
+            // A Magic Trackpad in space black: a matte face, a soft sheen at the top, a fine edge.
             ZStack {
-                RoundedRectangle(cornerRadius: 30, style: .continuous)
-                    .fill(LinearGradient(colors: [Color(white: 0.17), Color(white: 0.11)], startPoint: .top, endPoint: .bottom))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 30, style: .continuous)
-                            .strokeBorder(LinearGradient(colors: [.white.opacity(0.16), .white.opacity(0.03)], startPoint: .top, endPoint: .bottom), lineWidth: 1)
-                    )
-                    .shadow(color: .black.opacity(0.5), radius: 24, y: 12)
-                TrackpadSurface(hub: hub) { if !used { withAnimation(.easeOut(duration: 0.4)) { used = true } } }
-                    .clipShape(.rect(cornerRadius: 30, style: .continuous))
-                if !used {
-                    VStack(spacing: 10) {
-                        Image(systemName: "hand.point.up.left").font(.system(size: 34, weight: .light))
-                        Text("Tap to click · Two fingers to scroll\nTwo-finger tap to right-click · Hold to drag")
-                            .font(.footnote).multilineTextAlignment(.center)
-                    }
-                    .foregroundStyle(.white.opacity(0.35))
-                    .allowsHitTesting(false)
-                    .transition(.opacity)
-                }
+                RoundedRectangle(cornerRadius: 26, style: .continuous)
+                    .fill(LinearGradient(colors: [Color(white: 0.21), Color(white: 0.16), Color(white: 0.13)],
+                                         startPoint: .top, endPoint: .bottom))
+                RoundedRectangle(cornerRadius: 26, style: .continuous)
+                    .fill(RadialGradient(colors: [.white.opacity(0.07), .clear], center: .top, startRadius: 0, endRadius: 320))
+                RoundedRectangle(cornerRadius: 26, style: .continuous)
+                    .strokeBorder(LinearGradient(colors: [.white.opacity(0.22), .white.opacity(0.06), .black.opacity(0.4)],
+                                                 startPoint: .top, endPoint: .bottom), lineWidth: 1)
+                TrackpadSurface(hub: hub) {}
+                    .clipShape(.rect(cornerRadius: 26, style: .continuous))
             }
+            .shadow(color: .black.opacity(0.6), radius: 20, y: 10)
             GlassEffectContainer(spacing: 14) {
                 HStack(spacing: 14) {
                     RoundKey(symbol: "keyboard", label: "Keyboard", size: 56,
