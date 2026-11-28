@@ -13,6 +13,6 @@ xcrun devicectl list devices 2>/dev/null | grep -i "iphone" | grep -i "blake" | 
     grep -v "^$UDID " "$DONE" 2>/dev/null > "$DONE.new"; echo "$UDID $BUILD" >> "$DONE.new"; mv "$DONE.new" "$DONE"
     echo "$(date '+%F %T') installed $BUILD on $UDID" >> "$LOG"
   else
-    echo "$(date '+%F %T') $UDID not reachable for $BUILD: $(tail -1 /tmp/remote-install.out)" >> "$LOG"
+    echo "$(date '+%F %T') $UDID not reachable for $BUILD: $(grep -m1 -iE "error|unable|not |offline|timed" /tmp/remote-install.out | sed 's/^ *//' | cut -c1-160)" >> "$LOG"
   fi
 done
