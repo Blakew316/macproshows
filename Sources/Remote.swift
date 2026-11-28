@@ -224,12 +224,11 @@ enum Pointer {
     static func click(right: Bool, count: Int) {
         let p = location
         let (down, up, button): (CGEventType, CGEventType, CGMouseButton) = right ? (.rightMouseDown, .rightMouseUp, .right) : (.leftMouseDown, .leftMouseUp, .left)
-        for i in 1...count {
-            for type in [down, up] {
-                let e = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: p, mouseButton: button)
-                e?.setIntegerValueField(.mouseEventClickState, value: Int64(i))
-                e?.post(tap: .cghidEventTap)
-            }
+        // [count] 2: the second click of a double click (the first came as its own click).
+        for type in [down, up] {
+            let e = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: p, mouseButton: button)
+            e?.setIntegerValueField(.mouseEventClickState, value: Int64(count))
+            e?.post(tap: .cghidEventTap)
         }
     }
 
