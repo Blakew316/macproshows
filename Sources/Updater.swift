@@ -150,7 +150,9 @@ enum Updater {
         let pid = ProcessInfo.processInfo.processIdentifier
         func q(_ s: String) -> String { return "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
         // (Without the download mark, macOS opens it where it is from now on, so it can update itself again.)
-        let script = "while kill -0 \(pid) 2>/dev/null; do sleep 0.3; done; rm -rf \(q(target)) && mv \(q(newApp)) \(q(target)) && "
+        // The new app's contents copied over the old in place (the folder itself stays, so the Dock keeps its icon;
+        // deleting and moving it in left a question mark there).
+        let script = "while kill -0 \(pid) 2>/dev/null; do sleep 0.3; done; /usr/bin/rsync -a --delete \(q(newApp + "/")) \(q(target + "/")) && "
             + "xattr -dr com.apple.quarantine \(q(target)); open \(q(target))"
         let p = Process()
         p.launchPath = "/bin/sh"

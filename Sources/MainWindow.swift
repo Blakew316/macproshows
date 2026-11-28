@@ -140,6 +140,9 @@ final class MainWindow: NSWindowController, NSWindowDelegate, NSTextFieldDelegat
         self.init(window: w)
         w.delegate = self
         build()
+        // The search box mustn't take the focus by itself as the window opens.
+        w.initialFirstResponder = nil
+        DispatchQueue.main.async { w.makeFirstResponder(nil) }
     }
 
     private func build() {
@@ -309,6 +312,8 @@ final class MainWindow: NSWindowController, NSWindowDelegate, NSTextFieldDelegat
 
     private func setPage(_ p: Page, showsBar: Bool) {
         page = p
+        // Nothing has the typing focus unless someone clicked into the search (the phone's keyboard follows it).
+        if !(p is SearchPage) { window?.makeFirstResponder(nil) }
         bar.isHidden = !showsBar
         scroll.documentView = p
         relayout()
