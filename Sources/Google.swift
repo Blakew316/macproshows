@@ -162,7 +162,7 @@ final class Loopback {
     private let fd: Int32
 
     init() throws {
-        fd = socket(AF_INET, SOCK_STREAM, 0)
+        let fd = socket(AF_INET, SOCK_STREAM, 0)
         guard fd >= 0 else { throw Google.Failure("Couldn't open a listener for the sign-in.") }
         var addr = sockaddr_in()
         addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
@@ -178,6 +178,7 @@ final class Loopback {
         _ = withUnsafeMutablePointer(to: &got) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(fd, $0, &len) }
         }
+        self.fd = fd
         port = UInt16(bigEndian: got.sin_port)
     }
 
