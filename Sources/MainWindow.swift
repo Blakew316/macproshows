@@ -50,6 +50,8 @@ final class MainWindow: NSWindowController, NSWindowDelegate {
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
         scroll.scrollerStyle = .overlay
+        // (Otherwise macOS keeps the title bar's height clear above the page: a strip across the top.)
+        scroll.automaticallyAdjustsContentInsets = false
         content.addSubview(scroll)
 
         // No bar: the switch and the search box float over the page.
@@ -187,7 +189,7 @@ final class MainWindow: NSWindowController, NSWindowDelegate {
         back.frame = NSRect(x: 84, y: 16, width: 90, height: 28)
         var x: CGFloat = 2
         for (b, k) in [(movies, "movie"), (shows, "show")] {
-            let on = k == kind
+            let on = k == kind && !(page is SearchPage)
             let centred = NSMutableParagraphStyle()
             centred.alignment = .center
             b.attributedTitle = NSAttributedString(string: b.title, attributes: [
