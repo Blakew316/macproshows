@@ -12,8 +12,8 @@ let size = input.extent.width
 let body = size * 824 / 1024
 let crop = input.cropped(to: CGRect(x: (size - body) / 2, y: (size - body) / 2, width: body, height: body))
     .transformed(by: CGAffineTransform(translationX: -(size - body) / 2, y: -(size - body) / 2))
-let red = crop.applyingFilter("CIHueAdjust", parameters: [kCIInputAngleKey: 2.72])
-    .applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 1.45, kCIInputBrightnessKey: 0.0, kCIInputContrastKey: 1.08])
+let red = crop.applyingFilter("CIHueAdjust", parameters: [kCIInputAngleKey: 2.42])
+    .applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 1.6, kCIInputBrightnessKey: 0.0, kCIInputContrastKey: 1.08])
 let ground = CIImage(color: CIColor(red: 0.09, green: 0.015, blue: 0.02)).cropped(to: red.extent)
 let out = red.composited(over: ground).transformed(by: CGAffineTransform(scaleX: 1024 / body, y: 1024 / body))
 let ctx = CIContext()
