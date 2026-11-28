@@ -67,6 +67,12 @@ final class TrackpadUIView: UIView {
     private var dragging = false
     private var holdTimer: Timer?
     private var scrolled: CGFloat = 0
+    /// Two-finger scrolling's speed as the fingers lift (points a second), and the glide after it, as a Mac's
+    /// trackpad has.
+    private var velocity = CGVector.zero
+    private var lastMove = Date()
+    private var glide: CADisplayLink?
+    private var wasScrolling = false
     private var glows: [ObjectIdentifier: CALayer] = [:]
     private let click = UIImpactFeedbackGenerator(style: .rigid)
     private let heavy = UIImpactFeedbackGenerator(style: .heavy)
@@ -144,12 +150,27 @@ final class TrackpadUIView: UIView {
 
     // MARK: Touches
 
+    @objc private func glideStep(_ link: CADisplayLink) {
+        let dt = link.targetTimestamp - link.timestamp
+        velocity.dx *= 0.94; velocity.dy *= 0.94
+        if hypot(velocity.dx, velocity.dy) < 40 { stopGlide(); return }
+        hub.scroll(Double(velocity.dx * dt), Double(velocity.dy * dt))
+    }
+
+    private func stopGlide() {
+        glide?.invalidate()
+        glide = nil
+    }
+
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         touched()
+        stopGlide()
         touches.forEach(glow)
         let wasIdle = fingers == 0
         fingers = live(event).count
         if wasIdle {
+            velocity = .zero
+            wasScrolling = false
             began = Date()
             travelled = 0
             mostFingers = 0
@@ -176,6 +197,12 @@ final class TrackpadUIView: UIView {
         last = now
         travelled += hypot(dx, dy)
         if fingers >= 2 {
+            wasScrolling = true
+            let now2 = Date()
+            let t = max(0.004, now2.timeIntervalSince(lastMove))
+            lastMove = now2
+            // The speed, smoothed, for the glide when the fingers lift.
+            velocity = CGVector(dx: velocity.dx * 0.6 + (dx * 2 / CGFloat(t)) * 0.4, dy: velocity.dy * 0.6 + (dy * 2 / CGFloat(t)) * 0.4)
             hub.scroll(Double(dx) * 2, Double(dy) * 2)
             scrolled += abs(dy) + abs(dx)
             if scrolled > 44 { scrolled = 0; tick.selectionChanged() }
@@ -193,6 +220,18 @@ final class TrackpadUIView: UIView {
         fingers = left
         if left > 0 { last = centre(event); return }
         holdTimer?.invalidate()
+        // A flick: it keeps scrolling and slows, unless the fingers had stopped before lifting.
+        if wasScrolling {
+            wasScrolling = false
+            if Date().timeIntervalSince(lastMove) < 0.06, hypot(velocity.dx, velocity.dy) > 300 {
+                let link = CADisplayLink(target: self, selector: #selector(glideStep(_:)))
+                link.add(to: .main, forMode: .common)
+                glide = link
+            } else {
+                velocity = .zero
+            }
+            return
+        }
         if dragging {
             dragging = false
             soft.impactOccurred()
