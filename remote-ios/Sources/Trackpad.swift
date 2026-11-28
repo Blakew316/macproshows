@@ -1,66 +1,82 @@
 import SwiftUI
 import UIKit
 
-/// The whole screen as the Mac Pro's trackpad: one finger moves the pointer, a tap clicks (two quick taps double
-/// click), a two-finger tap right-clicks, two fingers scroll, and a press held still for a moment grabs (to drag)
-/// until the finger lifts. A keyboard line types into the Mac Pro.
+/// The phone as the Mac Pro's trackpad: one finger moves the pointer, a tap clicks (two quick taps double click), a
+/// two-finger tap right-clicks, two fingers scroll, and a finger held still for a moment grabs (to drag) until it
+/// lifts. Each click, grab and let-go is felt; scrolling ticks. The keyboard comes up by itself when the Mac Pro has
+/// a text box open (KeyboardPanel); the keys under the pad do the rest.
 struct TrackpadView: View {
     @EnvironmentObject var hub: Hub
-    @State private var text = ""
-    @FocusState private var typing: Bool
+    @EnvironmentObject var keyboard: KeyboardModel
+    @State private var used = false
 
     var body: some View {
-        ZStack {
-            Look.background.ignoresSafeArea()
-            VStack(spacing: 14) {
-                Status()
-                if hub.state.pointer == false && hub.online {
-                    Text("On the Mac Pro, allow Woodruff Watch in System Preferences > Security & Privacy > Accessibility.")
-                        .font(.footnote).foregroundStyle(Look.ice)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+        VStack(spacing: 16) {
+            HStack {
+                StatusChip()
+                Spacer()
+            }
+            if hub.state.pointer == false && hub.online {
+                HStack(alignment: .top, spacing: 12) {
+                    Image(systemName: "hand.raised.fill").foregroundStyle(Look.ice)
+                    Text("Allow Woodruff Watch on the Mac Pro: System Preferences, Security & Privacy, Accessibility.")
+                        .font(.footnote)
                 }
-                TrackpadSurface(hub: hub)
-                    .background(RoundedRectangle(cornerRadius: 22).fill(.white.opacity(0.07)))
-                    .overlay(RoundedRectangle(cornerRadius: 22).stroke(.white.opacity(0.12)))
-                    .clipShape(RoundedRectangle(cornerRadius: 22))
-                HStack(spacing: 10) {
-                    TextField("Type on the Mac Pro", text: $text)
-                        .focused($typing)
-                        .submitLabel(.send)
-                        .autocorrectionDisabled()
-                        .textInputAutocapitalization(.never)
-                        .padding(.horizontal, 14).frame(height: 42)
-                        .background(Capsule().fill(.white.opacity(0.1)))
-                        .onSubmit {
-                            if !text.isEmpty { hub.pointer(["op": "type", "text": text]) }
-                            hub.pointer(["op": "key", "key": "return"])
-                            text = ""
-                        }
-                    key("Esc", "escape")
-                    key("⌫", "delete")
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .glassEffect(.regular, in: .rect(cornerRadius: 18))
+            }
+            ZStack {
+                RoundedRectangle(cornerRadius: 30, style: .continuous)
+                    .fill(LinearGradient(colors: [Color(white: 0.17), Color(white: 0.11)], startPoint: .top, endPoint: .bottom))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 30, style: .continuous)
+                            .strokeBorder(LinearGradient(colors: [.white.opacity(0.16), .white.opacity(0.03)], startPoint: .top, endPoint: .bottom), lineWidth: 1)
+                    )
+                    .shadow(color: .black.opacity(0.5), radius: 24, y: 12)
+                TrackpadSurface(hub: hub) { if !used { withAnimation(.easeOut(duration: 0.4)) { used = true } } }
+                    .clipShape(.rect(cornerRadius: 30, style: .continuous))
+                if !used {
+                    VStack(spacing: 10) {
+                        Image(systemName: "hand.point.up.left").font(.system(size: 34, weight: .light))
+                        Text("Tap to click · Two fingers to scroll\nTwo-finger tap to right-click · Hold to drag")
+                            .font(.footnote).multilineTextAlignment(.center)
+                    }
+                    .foregroundStyle(.white.opacity(0.35))
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
                 }
             }
-            .padding(16)
+            GlassEffectContainer(spacing: 14) {
+                HStack(spacing: 14) {
+                    RoundKey(symbol: "keyboard", label: "Keyboard", size: 56,
+                             tint: hub.state.typing != nil ? Look.cyan.opacity(0.5) : nil) { keyboard.openByHand() }
+                    RoundKey(symbol: "escape", label: "Esc", size: 56) { hub.pointer(["op": "key", "key": "escape"]) }
+                    RoundKey(symbol: "playpause.fill", label: "Play or Pause", size: 56) {
+                        if hub.state.playing { hub.send(["op": "toggle"]) } else { hub.pointer(["op": "key", "key": "space"]) }
+                    }
+                    RoundKey(symbol: "return", label: "Return", size: 56) { hub.pointer(["op": "key", "key": "return"]) }
+                }
+            }
         }
-    }
-
-    private func key(_ title: String, _ name: String) -> some View {
-        Button { hub.pointer(["op": "key", "key": name]) } label: {
-            Text(title).font(.subheadline.weight(.semibold)).frame(width: 52, height: 42).background(Capsule().fill(.white.opacity(0.12)))
-        }
-        .foregroundStyle(.white)
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
+        .padding(.bottom, 14)
+        .background(Color.black)
     }
 }
 
 struct TrackpadSurface: UIViewRepresentable {
     let hub: Hub
-    func makeUIView(context: Context) -> TrackpadUIView { TrackpadUIView(hub: hub) }
+    var touched: () -> Void
+    func makeUIView(context: Context) -> TrackpadUIView { TrackpadUIView(hub: hub, touched: touched) }
     func updateUIView(_ v: TrackpadUIView, context: Context) {}
 }
 
 final class TrackpadUIView: UIView {
     private let hub: Hub
-    private var touchesDown = 0
+    private let touched: () -> Void
+    private var fingers = 0
     private var mostFingers = 0
     private var began = Date()
     private var travelled: CGFloat = 0
@@ -68,53 +84,119 @@ final class TrackpadUIView: UIView {
     private var lastTap = Date.distantPast
     private var dragging = false
     private var holdTimer: Timer?
-    private let tap = UIImpactFeedbackGenerator(style: .light)
-    private let grab = UIImpactFeedbackGenerator(style: .medium)
+    private var scrolled: CGFloat = 0
+    private var glows: [ObjectIdentifier: CALayer] = [:]
+    private let click = UIImpactFeedbackGenerator(style: .rigid)
+    private let heavy = UIImpactFeedbackGenerator(style: .heavy)
+    private let soft = UIImpactFeedbackGenerator(style: .soft)
+    private let tick = UISelectionFeedbackGenerator()
 
-    init(hub: Hub) {
+    init(hub: Hub, touched: @escaping () -> Void) {
         self.hub = hub
+        self.touched = touched
         super.init(frame: .zero)
         isMultipleTouchEnabled = true
         backgroundColor = .clear
     }
     required init?(coder: NSCoder) { fatalError() }
 
+    private func live(_ event: UIEvent?) -> [UITouch] {
+        (event?.allTouches ?? []).filter { $0.phase != .ended && $0.phase != .cancelled }
+    }
+
     private func centre(_ event: UIEvent?) -> CGPoint {
-        let all = event?.allTouches?.filter { $0.phase != .ended && $0.phase != .cancelled } ?? []
-        guard !all.isEmpty else { return last }
-        let pts = all.map { $0.location(in: self) }
+        let pts = live(event).map { $0.location(in: self) }
+        guard !pts.isEmpty else { return last }
         return CGPoint(x: pts.map(\.x).reduce(0, +) / CGFloat(pts.count), y: pts.map(\.y).reduce(0, +) / CGFloat(pts.count))
     }
 
+    // MARK: A glow under each finger
+
+    private func glow(for t: UITouch) {
+        let l = CALayer()
+        l.bounds = CGRect(x: 0, y: 0, width: 74, height: 74)
+        l.cornerRadius = 37
+        l.backgroundColor = UIColor.white.withAlphaComponent(0.08).cgColor
+        l.borderColor = UIColor.white.withAlphaComponent(0.22).cgColor
+        l.borderWidth = 1
+        l.shadowColor = UIColor(red: 0.66, green: 0.83, blue: 0.96, alpha: 1).cgColor
+        l.shadowOpacity = 0.5
+        l.shadowRadius = 18
+        l.shadowOffset = .zero
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        l.position = t.location(in: self)
+        layer.addSublayer(l)
+        CATransaction.commit()
+        l.transform = CATransform3DMakeScale(0.6, 0.6, 1)
+        l.transform = CATransform3DIdentity
+        glows[ObjectIdentifier(t)] = l
+    }
+
+    private func moveGlows(_ touches: Set<UITouch>) {
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        for t in touches { glows[ObjectIdentifier(t)]?.position = t.location(in: self) }
+        CATransaction.commit()
+    }
+
+    private func dropGlows(_ touches: Set<UITouch>) {
+        for t in touches {
+            guard let l = glows.removeValue(forKey: ObjectIdentifier(t)) else { continue }
+            CATransaction.begin()
+            CATransaction.setAnimationDuration(0.25)
+            CATransaction.setCompletionBlock { l.removeFromSuperlayer() }
+            l.opacity = 0
+            l.transform = CATransform3DMakeScale(1.3, 1.3, 1)
+            CATransaction.commit()
+        }
+    }
+
+    private func pulse(_ strong: Bool) {
+        for l in glows.values {
+            let a = CABasicAnimation(keyPath: "transform.scale")
+            a.fromValue = strong ? 0.82 : 0.88
+            a.toValue = 1
+            a.duration = 0.18
+            l.add(a, forKey: "pulse")
+        }
+    }
+
+    // MARK: Touches
+
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
-        let wasIdle = touchesDown == 0
-        touchesDown = event?.allTouches?.filter { $0.phase != .ended && $0.phase != .cancelled }.count ?? touches.count
+        touched()
+        touches.forEach(glow)
+        let wasIdle = fingers == 0
+        fingers = live(event).count
         if wasIdle {
             began = Date()
             travelled = 0
             mostFingers = 0
-            tap.prepare()
-            // A finger held still: grab, to drag.
+            scrolled = 0
+            click.prepare(); tick.prepare()
             holdTimer?.invalidate()
             holdTimer = Timer.scheduledTimer(withTimeInterval: 0.45, repeats: false) { [weak self] _ in
-                guard let self, self.touchesDown == 1, self.travelled < 8 else { return }
+                guard let self, self.fingers == 1, self.travelled < 8 else { return }
                 self.dragging = true
-                self.grab.impactOccurred()
+                self.heavy.impactOccurred(intensity: 0.9)
+                self.pulse(true)
                 self.hub.pointer(["op": "press"])
             }
         }
-        mostFingers = max(mostFingers, touchesDown)
-        if touchesDown > 1 { holdTimer?.invalidate() }
+        mostFingers = max(mostFingers, fingers)
+        if fingers > 1 { holdTimer?.invalidate() }
         last = centre(event)
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        moveGlows(touches)
         let now = centre(event)
         let dx = now.x - last.x, dy = now.y - last.y
         last = now
         travelled += hypot(dx, dy)
-        if touchesDown >= 2 {
+        if fingers >= 2 {
             hub.scroll(Double(dx) * 2, Double(dy) * 2)
+            scrolled += abs(dy) + abs(dx)
+            if scrolled > 44 { scrolled = 0; tick.selectionChanged() }
         } else {
             // Faster strokes go further, as on a Mac's trackpad.
             let speed = min(hypot(dx, dy), 40)
@@ -124,30 +206,33 @@ final class TrackpadUIView: UIView {
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
-        let left = event?.allTouches?.filter { $0.phase != .ended && $0.phase != .cancelled }.count ?? 0
-        touchesDown = left
+        dropGlows(touches)
+        let left = live(event).count
+        fingers = left
         if left > 0 { last = centre(event); return }
         holdTimer?.invalidate()
         if dragging {
             dragging = false
+            soft.impactOccurred()
             hub.pointer(["op": "release"])
             return
         }
         let quick = Date().timeIntervalSince(began) < 0.3 && travelled < 10
         guard quick else { return }
         if mostFingers >= 2 {
-            tap.impactOccurred()
+            heavy.impactOccurred(intensity: 0.8)
             hub.pointer(["op": "click", "right": true])
         } else {
             let double = Date().timeIntervalSince(lastTap) < 0.35
             lastTap = double ? .distantPast : Date()
-            tap.impactOccurred()
+            click.impactOccurred(intensity: double ? 1 : 0.85)
             hub.pointer(["op": "click", "count": double ? 2 : 1])
         }
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
-        touchesDown = 0
+        dropGlows(touches)
+        fingers = 0
         holdTimer?.invalidate()
         if dragging { dragging = false; hub.pointer(["op": "release"]) }
     }

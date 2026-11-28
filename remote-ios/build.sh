@@ -16,7 +16,7 @@ for line in open(sys.argv[1]):
 plistlib.dump(d, open(sys.argv[2], "wb"))
 print("built in: " + ", ".join(sorted(d)))
 PY
-cp ../Resources/AppIcon.iconset/icon_512x512@2x.png Assets.xcassets/AppIcon.appiconset/icon.png
+xcrun swift make-icon.swift ../Resources/AppIcon.iconset/icon_512x512@2x.png Assets.xcassets/AppIcon.appiconset/icon.png
 BUILD=$(git rev-list --count HEAD)
 xcodegen generate --quiet
 xcodebuild -project WoodruffRemote.xcodeproj -scheme WoodruffRemote -configuration Release \

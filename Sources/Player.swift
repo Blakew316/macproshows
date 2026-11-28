@@ -173,6 +173,12 @@ final class PlayerWindow: NSWindowController, NSWindowDelegate {
     var title: String { return name }
     var titleKey: String { return titleID }
 
+    /// The film's own volume, 0–100 (for when this Mac's sound can't be turned up or down: HDMI to a TV).
+    var filmVolume: Int {
+        get { return Int((player.volume * 100).rounded()) }
+        set { player.volume = Float(max(0, min(100, newValue))) / 100 }
+    }
+
     func togglePlay() { if player.rate > 0 { player.pause() } else { player.play() } }
 
     /// To [target] seconds into the film. The Mac Studio's conversion only reaches so far: past it (or before where

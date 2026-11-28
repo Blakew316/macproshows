@@ -70,12 +70,16 @@ enum Remote {
 
     // MARK: What the phone sees
 
-    private static var volumeCache: (Int, Bool, Date) = (0, false, .distantPast)
+    /// This Mac's volume and mute; volume nil when the sound goes somewhere macOS can't turn up or down (HDMI).
+    private static var volumeCache: (Int?, Bool, Date) = (nil, false, .distantPast)
 
     private static func sendState(force: Bool) {
         let p = main?.playerWindow
         if Date().timeIntervalSince(volumeCache.2) > 5 || force { let v = Volume.read(); volumeCache = (v.0, v.1, Date()) }
-        var s: [String: Any] = ["volume": volumeCache.0, "muted": volumeCache.1, "pointer": AXIsProcessTrusted(), "build": Updater.current]
+        var s: [String: Any] = ["muted": volumeCache.1, "pointer": AXIsProcessTrusted(), "build": Updater.current]
+        if let v = volumeCache.0 { s["volume"] = v; s["volumeKind"] = "mac" }
+        else if let p = p { s["volume"] = p.filmVolume; s["volumeKind"] = "film" }
+        if let t = Typing.current() { s["typing"] = t }
         if let p = p {
             s["playing"] = true
             s["title"] = p.title
@@ -132,9 +136,16 @@ enum Remote {
             if let f = c["file"] as? String, let t = c["titleID"] as? String {
                 main?.remotePlayFile(f, name: c["name"] as? String ?? "", titleID: t, from: c["from"] == nil ? nil : num("from"))
             }
-        case "volume": Volume.change(Int(num("by"))); sendState(force: true)
-        case "setVolume": Volume.set(Int(num("to"))); sendState(force: true)
+        case "volume":
+            if volumeCache.0 == nil, let p = p { p.filmVolume += Int(num("by")) } else { Volume.change(Int(num("by"))) }
+            sendState(force: true)
+        case "setVolume":
+            if volumeCache.0 == nil, let p = p { p.filmVolume = Int(num("to")) } else { Volume.set(Int(num("to"))) }
+            sendState(force: true)
         case "mute": Volume.toggleMute(); sendState(force: true)
+        case "setText":
+            Typing.set(c["text"] as? String ?? "")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { sendState(force: true) }
         case "move", "click", "press", "release", "scroll", "key", "type":
             guard trusted() else { return }
             switch op {
@@ -180,14 +191,67 @@ enum Remote {
     }
 }
 
+/// A text box with the focus on this Mac, as the phone's keyboard fills it (as an Apple TV's text boxes bring the
+/// iPhone's keyboard up): this app's own (its search), or, with Accessibility allowed, another app's.
+enum Typing {
+    /// What the phone shows: the box's name and what's in it; nil when nothing is being typed into.
+    static func current() -> [String: Any]? {
+        if NSApp.isActive, let tv = NSApp.keyWindow?.firstResponder as? NSTextView, tv.isFieldEditor,
+           let f = tv.delegate as? NSTextField {
+            return ["label": f.placeholderString ?? "", "text": tv.string, "secure": f is NSSecureTextField]
+        }
+        guard AXIsProcessTrusted(), let e = focused() else { return nil }
+        let role = attr(e, kAXRoleAttribute) as? String ?? ""
+        guard ["AXTextField", "AXTextArea", "AXComboBox"].contains(role) else { return nil }
+        let sub = attr(e, kAXSubroleAttribute) as? String ?? ""
+        let secure = sub == "AXSecureTextField"
+        let label = (attr(e, "AXPlaceholderValue") as? String) ?? (attr(e, kAXTitleAttribute) as? String) ?? (attr(e, kAXDescriptionAttribute) as? String) ?? ""
+        return ["label": label, "text": secure ? "" : (attr(e, kAXValueAttribute) as? String ?? ""), "secure": secure]
+    }
+
+    /// The box's text becomes [text].
+    static func set(_ text: String) {
+        if NSApp.isActive, let tv = NSApp.keyWindow?.firstResponder as? NSTextView, tv.isFieldEditor {
+            tv.string = text
+            tv.didChangeText()
+            return
+        }
+        guard AXIsProcessTrusted(), let e = focused() else { return }
+        if AXUIElementSetAttributeValue(e, kAXValueAttribute as CFString, text as CFString) != .success {
+            // Some boxes won't take it that way: everything chosen, then typed over.
+            let a = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true)
+            a?.flags = .maskCommand
+            a?.post(tap: .cghidEventTap)
+            let up = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: false)
+            up?.flags = .maskCommand
+            up?.post(tap: .cghidEventTap)
+            if text.isEmpty { Pointer.key("delete") } else { Pointer.type(text) }
+        }
+    }
+
+    private static func focused() -> AXUIElement? {
+        var el: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(AXUIElementCreateSystemWide(), kAXFocusedUIElementAttribute as CFString, &el) == .success,
+              let v = el, CFGetTypeID(v) == AXUIElementGetTypeID() else { return nil }
+        return (v as! AXUIElement)
+    }
+
+    private static func attr(_ e: AXUIElement, _ name: String) -> Any? {
+        var v: CFTypeRef?
+        return AXUIElementCopyAttributeValue(e, name as CFString, &v) == .success ? v : nil
+    }
+}
+
 /// This Mac's sound, as its volume keys set it.
 enum Volume {
     private static func run(_ source: String) -> NSAppleEventDescriptor? {
         var err: NSDictionary?
         return NSAppleScript(source: source)?.executeAndReturnError(&err)
     }
-    static func read() -> (Int, Bool) {
-        let v = Int(run("output volume of (get volume settings)")?.int32Value ?? 0)
+    /// nil volume: the sound goes where macOS can't set it (it answers "missing value").
+    static func read() -> (Int?, Bool) {
+        let d = run("output volume of (get volume settings)")
+        let v: Int? = (d == nil || d?.descriptorType == FourCharCode(0x7479_7065) || d?.descriptorType == FourCharCode(0x6d73_6e67)) ? nil : Int(d!.int32Value)
         let m = run("output muted of (get volume settings)")?.booleanValue ?? false
         return (v, m)
     }

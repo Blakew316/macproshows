@@ -1,10 +1,19 @@
 import Foundation
 import SwiftUI
+import UIKit
 
 /// The Mac Pro, as the phone reaches it: through the Mac Studio's meeting point (relay/remote.py there, through
 /// Tailscale Funnel), from anywhere. The address and key are built into the app (Remote.plist, from the Mac Studio's
 /// keys file; never in the repository).
+/// A text box on the Mac Pro that has the focus: its name, what's in it.
+struct TypingBox: Decodable, Equatable {
+    var label: String?
+    var text: String?
+    var secure: Bool?
+}
+
 struct MacState: Decodable, Equatable {
+    var typing: TypingBox?
     var playing = false
     var title: String?
     var titleID: String?
@@ -12,6 +21,7 @@ struct MacState: Decodable, Equatable {
     var dur: Double?
     var paused: Bool?
     var volume: Int?
+    var volumeKind: String?   // "mac": the Mac's own sound; "film": the film's (the Mac's can't be set)
     var muted: Bool?
     var pointer: Bool?
 }
@@ -61,6 +71,12 @@ final class Hub: ObservableObject {
     @Published var reached = true          // the meeting point answered last time
     @Published var state = MacState()
     @Published var library = LibraryList()
+    @Published var libraryLoaded = false
+
+    func item(_ id: String?) -> Item? {
+        guard let id else { return nil }
+        return library.movies.first { $0.id == id } ?? library.shows.first { $0.id == id }
+    }
 
     private let base: String
     private let key: String
@@ -117,7 +133,7 @@ final class Hub: ObservableObject {
             let a = data.flatMap { try? JSONDecoder().decode(StateAnswer.self, from: $0) }
             DispatchQueue.main.async {
                 guard let self else { return }
-                self.reached = ok
+                if self.reached != ok { self.reached = ok }
                 if let a {
                     if self.online != a.online { self.online = a.online }
                     if self.state != a.state { self.state = a.state }
@@ -133,7 +149,7 @@ final class Hub: ObservableObject {
         guard let r = request("/phone/library") else { return }
         session.dataTask(with: r) { [weak self] data, _, _ in
             guard let data, let l = try? JSONDecoder().decode(LibraryList.self, from: data) else { return }
-            DispatchQueue.main.async { self?.library = l }
+            DispatchQueue.main.async { self?.library = l; self?.libraryLoaded = true }
         }.resume()
     }
 
@@ -180,6 +196,56 @@ final class Hub: ObservableObject {
         guard !pending.isEmpty, let r = request("/phone/cmd", body: ["batch": pending]) else { return }
         pending = []
         session.dataTask(with: r).resume()
+    }
+}
+
+/// Pictures from TMDB, kept in memory and on disk, so posters come at once and stay put.
+final class Pictures {
+    static let shared = Pictures()
+    private let memory = NSCache<NSString, UIImage>()
+    private let session: URLSession = {
+        let c = URLSessionConfiguration.default
+        c.urlCache = URLCache(memoryCapacity: 30_000_000, diskCapacity: 400_000_000)
+        c.requestCachePolicy = .returnCacheDataElseLoad
+        c.httpMaximumConnectionsPerHost = 6
+        return URLSession(configuration: c)
+    }()
+
+    func cached(_ url: String) -> UIImage? { memory.object(forKey: url as NSString) }
+
+    func load(_ url: String) async -> UIImage? {
+        if let i = cached(url) { return i }
+        guard let u = URL(string: url), let (data, _) = try? await session.data(from: u), let img = UIImage(data: data) else { return nil }
+        let ready = await img.byPreparingForDisplay() ?? img
+        memory.setObject(ready, forKey: url as NSString)
+        return ready
+    }
+}
+
+/// A picture from an address, faded in; [placeholder] until it comes.
+struct Picture<Placeholder: View>: View {
+    let url: String?
+    var placeholder: Placeholder
+    @State private var image: UIImage?
+
+    init(_ url: String?, @ViewBuilder placeholder: () -> Placeholder) {
+        self.url = url
+        self.placeholder = placeholder()
+        _image = State(initialValue: url.flatMap { Pictures.shared.cached($0) })
+    }
+
+    var body: some View {
+        ZStack {
+            placeholder
+            if let image {
+                Image(uiImage: image).resizable().scaledToFill().transition(.opacity)
+            }
+        }
+        .task(id: url) {
+            guard let url, image == nil else { return }
+            let got = await Pictures.shared.load(url)
+            withAnimation(.easeOut(duration: 0.25)) { image = got }
+        }
     }
 }
 
