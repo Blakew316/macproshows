@@ -26,7 +26,8 @@ enum Remote {
         main = m
         running = true
         wait()
-        Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in sendState(force: false) }
+        PointerLink.start()
+        Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in PointerLink.refresh(); sendState(force: false) }
         // The library again now and then, in case the meeting point lost it.
         Timer.scheduledTimer(withTimeInterval: 15 * 60, repeats: true) { _ in libraryChanged() }
         libraryChanged()
@@ -78,7 +79,7 @@ enum Remote {
     private static func sendState(force: Bool) {
         let p = main?.playerWindow
         if Date().timeIntervalSince(volumeCache.2) > 5 || force { let v = Volume.read(); volumeCache = (v.0, v.1, Date()) }
-        var s: [String: Any] = ["muted": volumeCache.1, "pointer": AXIsProcessTrusted(), "build": Updater.current]
+        var s: [String: Any] = ["muted": volumeCache.1, "pointer": PointerLink.trusted, "build": Updater.current]
         if let v = volumeCache.0 { s["volume"] = v; s["volumeKind"] = "mac" }
         else if let p = p { s["volume"] = p.filmVolume; s["volumeKind"] = "film" }
         if let t = Typing.current() { s["typing"] = t }
@@ -181,16 +182,10 @@ enum Remote {
         }
     }
 
-    /// Moving the pointer needs this Mac's permission (Security & Privacy > Accessibility): asked for once.
+    /// Moving the pointer needs Accessibility, given to the pointer helper (it asks for it itself, once).
     private static func trusted() -> Bool {
-        if AXIsProcessTrusted() { return true }
-        if !askedTrust {
-            askedTrust = true
-            Log.note("the phone's trackpad needs Accessibility permission; asking")
-            let opts = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
-            _ = AXIsProcessTrustedWithOptions(opts)
-        }
-        return false
+        if !PointerLink.trusted { PointerLink.send("trusted") }
+        return PointerLink.trusted
     }
 }
 
@@ -203,13 +198,7 @@ enum Typing {
            let f = tv.delegate as? NSTextField {
             return ["label": f.placeholderString ?? "", "text": tv.string, "secure": f is NSSecureTextField]
         }
-        guard AXIsProcessTrusted(), let e = focused() else { return nil }
-        let role = attr(e, kAXRoleAttribute) as? String ?? ""
-        guard ["AXTextField", "AXTextArea", "AXComboBox"].contains(role) else { return nil }
-        let sub = attr(e, kAXSubroleAttribute) as? String ?? ""
-        let secure = sub == "AXSecureTextField"
-        let label = (attr(e, "AXPlaceholderValue") as? String) ?? (attr(e, kAXTitleAttribute) as? String) ?? (attr(e, kAXDescriptionAttribute) as? String) ?? ""
-        return ["label": label, "text": secure ? "" : (attr(e, kAXValueAttribute) as? String ?? ""), "secure": secure]
+        return PointerLink.focus
     }
 
     /// The box's text becomes [text].
@@ -219,29 +208,7 @@ enum Typing {
             tv.didChangeText()
             return
         }
-        guard AXIsProcessTrusted(), let e = focused() else { return }
-        if AXUIElementSetAttributeValue(e, kAXValueAttribute as CFString, text as CFString) != .success {
-            // Some boxes won't take it that way: everything chosen, then typed over.
-            let a = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true)
-            a?.flags = .maskCommand
-            a?.post(tap: .cghidEventTap)
-            let up = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: false)
-            up?.flags = .maskCommand
-            up?.post(tap: .cghidEventTap)
-            if text.isEmpty { Pointer.key("delete") } else { Pointer.type(text) }
-        }
-    }
-
-    private static func focused() -> AXUIElement? {
-        var el: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(AXUIElementCreateSystemWide(), kAXFocusedUIElementAttribute as CFString, &el) == .success,
-              let v = el, CFGetTypeID(v) == AXUIElementGetTypeID() else { return nil }
-        return (v as! AXUIElement)
-    }
-
-    private static func attr(_ e: AXUIElement, _ name: String) -> Any? {
-        var v: CFTypeRef?
-        return AXUIElementCopyAttributeValue(e, name as CFString, &v) == .success ? v : nil
+        PointerLink.send("set " + PointerLink.hex(text))
     }
 }
 
@@ -266,63 +233,22 @@ enum Volume {
     static func toggleMute() { _ = run("set volume output muted (not (output muted of (get volume settings)))") }
 }
 
-/// The pointer and keys, as the phone's trackpad moves them.
+/// The pointer and keys, as the phone's trackpad moves them: done by the pointer helper (PointerLink).
 enum Pointer {
-    private static var held = false
+    static func move(dx: Double, dy: Double) { PointerLink.send("move \(dx) \(dy)") }
+    static func click(right: Bool, count: Int) { PointerLink.send("click \(right ? 1 : 0) \(count)") }
+    static func press(_ down: Bool) { PointerLink.send("press \(down ? 1 : 0)") }
+    static func scroll(dx: Double, dy: Double) { PointerLink.send("scroll \(dx.rounded()) \(dy.rounded())") }
 
-    private static var location: CGPoint { return CGEvent(source: nil)?.location ?? .zero }
-
-    /// Every screen, in the pointer's coordinates (top left of the main screen at 0,0).
-    private static var area: CGRect {
-        let mainHeight = NSScreen.screens.first?.frame.height ?? 0
-        return NSScreen.screens.reduce(CGRect.null) { r, s in
-            r.union(CGRect(x: s.frame.minX, y: mainHeight - s.frame.maxY, width: s.frame.width, height: s.frame.height))
-        }
-    }
-
-    static func move(dx: Double, dy: Double) {
-        let a = area
-        var p = location
-        p.x = min(max(a.minX, p.x + CGFloat(dx)), a.maxX - 1)
-        p.y = min(max(a.minY, p.y + CGFloat(dy)), a.maxY - 1)
-        CGEvent(mouseEventSource: nil, mouseType: held ? .leftMouseDragged : .mouseMoved, mouseCursorPosition: p, mouseButton: .left)?.post(tap: .cghidEventTap)
-    }
-
-    static func click(right: Bool, count: Int) {
-        let p = location
-        let (down, up, button): (CGEventType, CGEventType, CGMouseButton) = right ? (.rightMouseDown, .rightMouseUp, .right) : (.leftMouseDown, .leftMouseUp, .left)
-        // [count] 2: the second click of a double click (the first came as its own click).
-        for type in [down, up] {
-            let e = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: p, mouseButton: button)
-            e?.setIntegerValueField(.mouseEventClickState, value: Int64(count))
-            e?.post(tap: .cghidEventTap)
-        }
-    }
-
-    static func press(_ down: Bool) {
-        held = down
-        CGEvent(mouseEventSource: nil, mouseType: down ? .leftMouseDown : .leftMouseUp, mouseCursorPosition: location, mouseButton: .left)?.post(tap: .cghidEventTap)
-    }
-
-    static func scroll(dx: Double, dy: Double) {
-        CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: Int32(dy.rounded()), wheel2: Int32(dx.rounded()), wheel3: 0)?.post(tap: .cghidEventTap)
-    }
-
-    private static let codes: [String: CGKeyCode] = ["space": 49, "return": 36, "escape": 53, "left": 123, "right": 124,
-                                                    "down": 125, "up": 126, "tab": 48, "delete": 51]
+    private static let codes: [String: Int] = ["space": 49, "return": 36, "escape": 53, "left": 123, "right": 124,
+                                               "down": 125, "up": 126, "tab": 48, "delete": 51]
     static func key(_ name: String) {
         guard let code = codes[name] else { return }
-        for down in [true, false] { CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down)?.post(tap: .cghidEventTap) }
+        PointerLink.send("key \(code)")
     }
 
     static func type(_ text: String) {
-        for ch in text.utf16 {
-            var c = ch
-            for down in [true, false] {
-                let e = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: down)
-                e?.keyboardSetUnicodeString(stringLength: 1, unicodeString: &c)
-                e?.post(tap: .cghidEventTap)
-            }
-        }
+        guard !text.isEmpty else { return }
+        PointerLink.send("type " + PointerLink.hex(text))
     }
 }

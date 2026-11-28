@@ -21,19 +21,19 @@ struct WoodruffRemoteApp: App {
     }
 }
 
-/// The tabs, for the Mac Pro: Remote, Watch, Trackpad, and Search on its own.
+/// The tabs, for the Mac Pro: Trackpad (where it opens), Remote, Watch, and Search on its own.
 struct RootView: View {
     // (`-tab remote` opens on another tab: for looking at each in the simulator.)
-    @State private var tab = UserDefaults.standard.string(forKey: "tab") ?? "remote"
+    @State private var tab = UserDefaults.standard.string(forKey: "tab") ?? "trackpad"
     @State private var opened: Item?
     @EnvironmentObject var hub: Hub
 
     var body: some View {
         ZStack {
         TabView(selection: $tab) {
+            Tab("Trackpad", systemImage: "rectangle", value: "trackpad") { TrackpadView() }
             Tab("Remote", systemImage: "av.remote.fill", value: "remote") { RemoteView() }
             Tab("Watch", systemImage: "play.tv.fill", value: "watch") { WatchView(open: { opened = $0 }) }
-            Tab("Trackpad", systemImage: "rectangle", value: "trackpad") { TrackpadView() }
             Tab("Search", systemImage: "magnifyingglass", value: "search", role: .search) { SearchView(open: { opened = $0 }) }
         }
         .tint(Look.ice)

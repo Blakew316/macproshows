@@ -28,6 +28,16 @@ plistlib.dump(d, open(sys.argv[2], "wb"))
 print("keys built in: " + ", ".join(sorted(d)))
 PY
 fi
+# The pointer helper (pointer/, Sources/PointerLink.swift): its version is its own source's fingerprint, so the Mac
+# Pro installs it again (and asks for Accessibility again) only when that changes.
+PV=$(cat pointer/main.c pointer/Info.plist | shasum | cut -c1-12)
+P="$OUT/Contents/Resources/Woodruff Watch Pointer.app"
+mkdir -p "$P/Contents/MacOS" "$P/Contents/Resources"
+xcrun clang -O2 -target x86_64-apple-macos10.13 -framework ApplicationServices -framework CoreFoundation \
+  -o "$P/Contents/MacOS/Pointer" pointer/main.c
+sed "s/POINTERVERSION/$PV/" pointer/Info.plist > "$P/Contents/Info.plist"
+cp "$OUT/Contents/Resources/AppIcon.icns" "$P/Contents/Resources/"
+codesign --force --sign - "$P"
 # High Sierra has no Swift in the system (it came with 10.14.4): the app carries its own.
 xcrun swift-stdlib-tool --copy --platform macosx --scan-executable "$OUT/Contents/MacOS/Shows" \
   --destination "$OUT/Contents/Frameworks" --source-libraries "$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift-5.0/macosx"
