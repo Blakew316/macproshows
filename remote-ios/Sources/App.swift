@@ -23,7 +23,8 @@ struct WoodruffRemoteApp: App {
 
 /// Woodruff's tabs, for the Mac Pro: Watch, Remote, Trackpad, and Search on its own.
 struct RootView: View {
-    @State private var tab = "watch"
+    // (`-tab remote` opens on another tab: for looking at each in the simulator.)
+    @State private var tab = UserDefaults.standard.string(forKey: "tab") ?? "watch"
     @State private var opened: Item?
     @EnvironmentObject var hub: Hub
 
