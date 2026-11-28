@@ -202,7 +202,7 @@ final class Loopback {
                 var out: [String: String] = [:]
                 for q in query { out[q.name] = q.value ?? "" }
                 let body = "<html><body style=\"font:16px -apple-system;background:#111;color:#eee;text-align:center;padding-top:80px\">"
-                    + (out["code"] != nil ? "Signed in. You can close this window and go back to Shows." : "Sign-in didn't finish. Go back to Shows and try again.")
+                    + (out["code"] != nil ? "Signed in. You can close this window and go back to Woodruff Watch." : "Sign-in didn't finish. Go back to Shows and try again.")
                     + "</body></html>"
                 let reply = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n" + body
                 _ = reply.withCString { send(c, $0, strlen($0), 0) }

@@ -3,9 +3,11 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleName</key>
-	<string>Shows</string>
+	<string>Woodruff Watch</string>
 	<key>CFBundleDisplayName</key>
-	<string>Shows</string>
+	<string>Woodruff Watch</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
 	<key>CFBundleIdentifier</key>
 	<string>com.blakew316.macproshows</string>
 	<key>CFBundleExecutable</key>

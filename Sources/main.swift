@@ -29,8 +29,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         app.addItem(withTitle: "Refresh Library", action: #selector(refresh), keyEquivalent: "r").target = self
         app.addItem(withTitle: "Sign Out of Google", action: #selector(signOut), keyEquivalent: "").target = self
         app.addItem(.separator())
-        app.addItem(withTitle: "Hide Shows", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
-        app.addItem(withTitle: "Quit Shows", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        app.addItem(withTitle: "Hide Woodruff Watch", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        app.addItem(withTitle: "Quit Woodruff Watch", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = app
         let viewItem = NSMenuItem()
         bar.addItem(viewItem)

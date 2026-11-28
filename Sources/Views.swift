@@ -1,12 +1,17 @@
 import AppKit
 
-/// The look: near-black, white text, Netflix red for what's chosen.
+/// The Woodruff look, from its icon: steel blue fading to deep navy, a cyan glow, ice-blue for what's highlighted.
 enum Look {
-    static let background = NSColor(calibratedWhite: 0.08, alpha: 1)
-    static let card = NSColor(calibratedWhite: 0.16, alpha: 1)
+    static let steel = NSColor(srgbRed: 0.220, green: 0.325, blue: 0.443, alpha: 1)
+    static let mid = NSColor(srgbRed: 0.114, green: 0.200, blue: 0.314, alpha: 1)
+    static let deep = NSColor(srgbRed: 0.031, green: 0.067, blue: 0.122, alpha: 1)
+    static let cyan = NSColor(srgbRed: 0.227, green: 0.678, blue: 0.875, alpha: 1)
+    static let ice = NSColor(srgbRed: 0.659, green: 0.831, blue: 0.961, alpha: 1)
+    static let background = deep
+    static let card = NSColor(calibratedWhite: 1, alpha: 0.08)
     static let text = NSColor.white
-    static let dim = NSColor(calibratedWhite: 0.65, alpha: 1)
-    static let accent = NSColor(calibratedRed: 0.90, green: 0.04, blue: 0.08, alpha: 1)
+    static let dim = NSColor(calibratedWhite: 1, alpha: 0.62)
+    static let accent = cyan
 
     static func label(_ s: String, size: CGFloat, weight: NSFont.Weight = .regular, color: NSColor = Look.text) -> NSTextField {
         let l = NSTextField(labelWithString: s)
@@ -25,12 +30,22 @@ enum Look {
     }
 }
 
+/// The page behind everything: the icon's background, steel blue at the top fading to deep navy, a soft cyan glow.
+final class Backdrop: NSView {
+    override func draw(_ dirtyRect: NSRect) {
+        NSGradient(colors: [Look.steel, Look.mid, Look.deep])?.draw(in: bounds, angle: -90)
+        let glow = NSGradient(colors: [Look.cyan.withAlphaComponent(0.14), Look.cyan.withAlphaComponent(0)])
+        let c = NSPoint(x: bounds.midX, y: bounds.height * 0.6)
+        glow?.draw(fromCenter: c, radius: 0, toCenter: c, radius: max(bounds.width, bounds.height) * 0.6, options: [])
+    }
+}
+
 /// A view whose y runs downwards, as a page reads.
 class FlippedView: NSView {
     override var isFlipped: Bool { return true }
 }
 
-/// A plain button drawn on the dark page: white on red (main), or white on grey.
+/// The app's capsule button: black on white (Play), or white on frosted glass.
 final class PageButton: NSButton {
     private let main: Bool
     var onClick: (() -> Void)?
@@ -41,10 +56,12 @@ final class PageButton: NSButton {
         self.title = title
         isBordered = false
         wantsLayer = true
-        layer?.cornerRadius = 6
-        layer?.backgroundColor = (main ? Look.accent : NSColor(calibratedWhite: 1, alpha: 0.18)).cgColor
+        layer?.cornerRadius = 20
+        layer?.backgroundColor = (main ? NSColor.white : NSColor(calibratedWhite: 1, alpha: 0.18)).cgColor
+        layer?.borderWidth = main ? 0 : 1
+        layer?.borderColor = NSColor(calibratedWhite: 1, alpha: 0.25).cgColor
         attributedTitle = NSAttributedString(string: title, attributes: [
-            .foregroundColor: NSColor.white, .font: NSFont.systemFont(ofSize: 15, weight: .semibold)])
+            .foregroundColor: main ? NSColor.black : NSColor.white, .font: NSFont.systemFont(ofSize: 15, weight: .semibold)])
         target = self
         action = #selector(clicked)
     }
@@ -54,7 +71,7 @@ final class PageButton: NSButton {
 
     override var intrinsicContentSize: NSSize {
         let s = attributedTitle.size()
-        return NSSize(width: s.width + 40, height: 38)
+        return NSSize(width: s.width + 44, height: 40)
     }
 }
 
@@ -73,47 +90,58 @@ final class FillImage: NSView {
     required init?(coder: NSCoder) { fatalError() }
 }
 
-/// One title in a row: its poster (or Drive's picture of it, with its name on it), a red bar for how far it got.
+/// One title in a row: its poster (or Drive's picture of it, with its name on it) with its name under it, and a cyan
+/// bar for how far it got.
 final class PosterView: FlippedView {
-    static let size = NSSize(width: 150, height: 225)
+    static let picture = NSSize(width: 150, height: 225)
+    static let size = NSSize(width: 150, height: 225 + 40)
 
     let item: Title
     var onClick: ((Title) -> Void)?
-    private let picture = FillImage(frame: NSRect(origin: .zero, size: PosterView.size))
+    private let art = FillImage(frame: NSRect(origin: .zero, size: PosterView.picture))
+    private let onArt: NSTextField
     private let name: NSTextField
-    private var hover = false { didSet { layer?.borderWidth = hover ? 3 : 0 } }
+    private var hover = false { didSet { art.layer?.borderWidth = hover ? 3 : 0 } }
 
-    init(_ t: Title, progress: Double? = nil) {
+    init(_ t: Title, progress: Double? = nil, caption: String? = nil) {
         item = t
-        name = Look.wrapping(t.title, size: 13, color: Look.text)
+        onArt = Look.wrapping(t.title, size: 14, color: Look.text)
+        name = Look.label(t.title, size: 12, weight: .medium)
         super.init(frame: NSRect(origin: .zero, size: PosterView.size))
-        wantsLayer = true
-        layer?.cornerRadius = 4
-        layer?.masksToBounds = true
-        layer?.borderColor = NSColor.white.cgColor
-        addSubview(picture)
+        art.layer?.cornerRadius = 12
+        art.layer?.borderColor = Look.ice.cgColor
+        addSubview(art)
         // The name sits on the card until a poster comes (Drive's pictures are frames, without the title on them).
-        name.alignment = .center
-        name.frame = NSRect(x: 8, y: PosterView.size.height / 2 - 30, width: PosterView.size.width - 16, height: 60)
+        onArt.alignment = .center
+        onArt.font = NSFont.systemFont(ofSize: 14, weight: .semibold)
+        onArt.frame = NSRect(x: 10, y: PosterView.picture.height / 2 - 30, width: PosterView.picture.width - 20, height: 60)
+        addSubview(onArt)
+        name.frame = NSRect(x: 2, y: PosterView.picture.height + 6, width: PosterView.picture.width - 4, height: 16)
         addSubview(name)
+        if let c = caption {
+            let line = Look.label(c, size: 11, color: Look.ice)
+            line.frame = NSRect(x: 2, y: PosterView.picture.height + 22, width: PosterView.picture.width - 4, height: 14)
+            addSubview(line)
+        }
         if let p = progress, p > 0 {
-            let track = NSView(frame: NSRect(x: 0, y: PosterView.size.height - 4, width: PosterView.size.width, height: 4))
+            let track = NSView(frame: NSRect(x: 10, y: PosterView.picture.height - 12, width: PosterView.picture.width - 20, height: 4))
             track.wantsLayer = true
-            track.layer?.backgroundColor = NSColor(calibratedWhite: 0.3, alpha: 1).cgColor
-            let bar = NSView(frame: NSRect(x: 0, y: 0, width: PosterView.size.width * CGFloat(min(1, p)), height: 4))
+            track.layer?.cornerRadius = 2
+            track.layer?.backgroundColor = NSColor(calibratedWhite: 1, alpha: 0.3).cgColor
+            let bar = NSView(frame: NSRect(x: 0, y: 0, width: track.frame.width * CGFloat(min(1, p)), height: 4))
             bar.wantsLayer = true
-            bar.layer?.backgroundColor = Look.accent.cgColor
+            bar.layer?.cornerRadius = 2
+            bar.layer?.backgroundColor = Look.cyan.cgColor
             track.addSubview(bar)
             addSubview(track)
         }
-        let url = t.poster ?? t.thumb
-        if let url = url {
+        if let url = t.poster ?? t.thumb {
             Images.shared.load(url) { [weak self] img in
                 guard let self = self, let img = img else { return }
-                self.picture.image = img
-                if t.poster != nil { self.name.isHidden = true } else {
+                self.art.image = img
+                if t.poster != nil { self.onArt.isHidden = true } else {
                     // Drive's frame, darkened so the name on it reads.
-                    self.picture.layer?.opacity = 0.55
+                    self.art.layer?.opacity = 0.55
                 }
             }
         }
@@ -139,7 +167,7 @@ final class PosterRow: FlippedView {
 
     init(title: String, posters: [PosterView]) {
         super.init(frame: .zero)
-        let label = Look.label(title, size: 20, weight: .bold)
+        let label = Look.label(title + "  ›", size: 20, weight: .bold)
         label.frame = NSRect(x: 48, y: 4, width: 600, height: 26)
         addSubview(label)
         scroll.drawsBackground = false
@@ -159,7 +187,7 @@ final class PosterRow: FlippedView {
         for (b, arrow) in [(left, "‹"), (right, "›")] {
             b.isBordered = false
             b.wantsLayer = true
-            b.layer?.backgroundColor = NSColor(calibratedWhite: 0, alpha: 0.55).cgColor
+            b.layer?.backgroundColor = Look.deep.withAlphaComponent(0.6).cgColor
             b.attributedTitle = NSAttributedString(string: arrow, attributes: [.foregroundColor: NSColor.white, .font: NSFont.systemFont(ofSize: 40, weight: .light)])
             b.target = self
             addSubview(b)
@@ -172,8 +200,8 @@ final class PosterRow: FlippedView {
     override func layout() {
         super.layout()
         scroll.frame = NSRect(x: 0, y: 40, width: bounds.width, height: PosterView.size.height)
-        left.frame = NSRect(x: 0, y: 40, width: 40, height: PosterView.size.height)
-        right.frame = NSRect(x: bounds.width - 40, y: 40, width: 40, height: PosterView.size.height)
+        left.frame = NSRect(x: 0, y: 40, width: 40, height: PosterView.picture.height)
+        right.frame = NSRect(x: bounds.width - 40, y: 40, width: 40, height: PosterView.picture.height)
         let fits = strip.frame.width <= bounds.width
         left.isHidden = fits
         right.isHidden = fits
@@ -232,10 +260,11 @@ final class Hero: FlippedView {
 
     private let picture = FillImage(frame: .zero)
     private let shade = NSView()
+    private let foot = NSView()
     private let name: NSTextField
     private let story: NSTextField
-    private let play = PageButton("▶  Play", main: false)
-    private let info = PageButton("More Info", main: false)
+    private let play = PageButton("▶  Play", main: true)
+    private let info = PageButton("Details", main: false)
 
     init(_ t: Title, onPlay: @escaping () -> Void, onInfo: @escaping () -> Void) {
         name = Look.label(t.title, size: 44, weight: .heavy)
@@ -244,14 +273,17 @@ final class Hero: FlippedView {
         addSubview(picture)
         shade.wantsLayer = true
         let g = CAGradientLayer()
-        g.colors = [NSColor(calibratedWhite: 0.08, alpha: 0.95).cgColor, NSColor.clear.cgColor]
+        g.colors = [Look.deep.withAlphaComponent(0.92).cgColor, Look.deep.withAlphaComponent(0).cgColor]
         g.startPoint = CGPoint(x: 0, y: 0.5)
         g.endPoint = CGPoint(x: 0.75, y: 0.5)
         shade.layer = g
         addSubview(shade)
+        foot.wantsLayer = true
+        let f = CAGradientLayer()
+        f.colors = [Look.deep.withAlphaComponent(0).cgColor, Look.deep.withAlphaComponent(0.85).cgColor]
+        foot.layer = f
+        addSubview(foot)
         [name, story, play, info].forEach { addSubview($0) }
-        play.layer?.backgroundColor = NSColor.white.cgColor
-        play.attributedTitle = NSAttributedString(string: "▶  Play", attributes: [.foregroundColor: NSColor.black, .font: NSFont.systemFont(ofSize: 15, weight: .semibold)])
         play.onClick = onPlay
         info.onClick = onInfo
         if let url = t.backdrop ?? t.thumb {
@@ -264,6 +296,7 @@ final class Hero: FlippedView {
         super.layout()
         picture.frame = bounds
         shade.frame = bounds
+        foot.frame = NSRect(x: 0, y: bounds.height - 120, width: bounds.width, height: 120)
         let w = min(560, bounds.width - 96)
         name.frame = NSRect(x: 48, y: 150, width: w, height: 54)
         story.frame = NSRect(x: 48, y: 212, width: w, height: 110)

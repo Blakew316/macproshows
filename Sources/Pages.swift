@@ -102,7 +102,7 @@ final class DetailPage: Page {
         addSubview(backdrop)
         shade.wantsLayer = true
         let g = CAGradientLayer()
-        g.colors = [NSColor.clear.cgColor, Look.background.cgColor]
+        g.colors = [Look.deep.withAlphaComponent(0).cgColor, Look.deep.withAlphaComponent(0.9).cgColor]
         g.startPoint = CGPoint(x: 0.5, y: 1)
         g.endPoint = CGPoint(x: 0.5, y: 0)
         shade.layer = g
@@ -166,7 +166,8 @@ final class DetailPage: Page {
             b.attributedTitle = NSAttributedString(string: b.title, attributes: [
                 .foregroundColor: on ? NSColor.white : Look.dim,
                 .font: NSFont.systemFont(ofSize: 17, weight: on ? .bold : .regular),
-                .underlineStyle: on ? NSUnderlineStyle.single.rawValue : 0])
+                .underlineStyle: on ? NSUnderlineStyle.single.rawValue : 0,
+                .underlineColor: Look.cyan])
         }
         episodeRows.forEach { $0.removeFromSuperview() }
         episodeRows = episodes.filter { $0.season == season }.map { e in
@@ -176,7 +177,7 @@ final class DetailPage: Page {
             addSubview(r)
             return r
         }
-        window?.windowController.flatMap { $0 as? MainWindow }?.relayout()
+        (window?.windowController as? MainWindow)?.relayout()
         needsLayout = true
     }
 
@@ -228,8 +229,9 @@ final class EpisodeRow: FlippedView {
         name = Look.label(e.label, size: 16, weight: .semibold)
         super.init(frame: .zero)
         wantsLayer = true
-        layer?.cornerRadius = 6
-        layer?.backgroundColor = NSColor(calibratedWhite: 1, alpha: 0.05).cgColor
+        layer?.cornerRadius = 12
+        layer?.backgroundColor = NSColor(calibratedWhite: 1, alpha: 0.06).cgColor
+        picture.layer?.cornerRadius = 8
         addSubview(picture)
         addSubview(name)
         bar.wantsLayer = true

@@ -3,6 +3,7 @@ import AppKit
 /// The one window: a bar across the top (Movies · TV Shows), and the page under it.
 final class MainWindow: NSWindowController, NSWindowDelegate {
     private let bar = FlippedView()
+    private let picker = FlippedView()
     private let scroll = NSScrollView()
     private let movies = NSButton(), shows = NSButton()
     private let back = NSButton()
@@ -16,7 +17,7 @@ final class MainWindow: NSWindowController, NSWindowDelegate {
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 800),
                          styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                          backing: .buffered, defer: false)
-        w.title = "Shows"
+        w.title = "Woodruff Watch"
         w.titlebarAppearsTransparent = true
         w.titleVisibility = .hidden
         w.appearance = NSAppearance(named: .vibrantDark)
@@ -31,8 +32,9 @@ final class MainWindow: NSWindowController, NSWindowDelegate {
 
     private func build() {
         guard let content = window?.contentView else { return }
-        content.wantsLayer = true
-        content.layer?.backgroundColor = Look.background.cgColor
+        let backdrop = Backdrop(frame: content.bounds)
+        backdrop.autoresizingMask = [.width, .height]
+        content.addSubview(backdrop)
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
@@ -40,17 +42,29 @@ final class MainWindow: NSWindowController, NSWindowDelegate {
         content.addSubview(scroll)
 
         bar.wantsLayer = true
-        bar.layer?.backgroundColor = NSColor(calibratedWhite: 0.05, alpha: 0.96).cgColor
+        bar.layer?.backgroundColor = Look.deep.withAlphaComponent(0.72).cgColor
         content.addSubview(bar)
-        let logo = Look.label("SHOWS", size: 26, weight: .black, color: Look.accent)
-        logo.frame = NSRect(x: 80, y: 14, width: 120, height: 32)
+        // The app's emblem and "Watch", as the Woodruff app's bar has them.
+        let emblem = NSImageView(frame: NSRect(x: 84, y: 14, width: 32, height: 32))
+        emblem.image = Bundle.main.image(forResource: "emblem")
+        emblem.imageScaling = .scaleProportionallyUpOrDown
+        bar.addSubview(emblem)
+        let logo = Look.label("Watch", size: 20, weight: .bold)
+        logo.frame = NSRect(x: 124, y: 18, width: 90, height: 26)
         bar.addSubview(logo)
+        // Movies | TV Shows: one capsule, the chosen half filled.
+        picker.wantsLayer = true
+        picker.layer?.cornerRadius = 16
+        picker.layer?.backgroundColor = NSColor(calibratedWhite: 1, alpha: 0.12).cgColor
+        bar.addSubview(picker)
         for (b, title, sel) in [(movies, "Movies", #selector(showMovies)), (shows, "TV Shows", #selector(showShows))] {
             b.title = title
             b.isBordered = false
+            b.wantsLayer = true
+            b.layer?.cornerRadius = 14
             b.target = self
             b.action = sel
-            bar.addSubview(b)
+            picker.addSubview(b)
         }
         back.isBordered = false
         back.attributedTitle = NSAttributedString(string: "‹  Back", attributes: [.foregroundColor: NSColor.white, .font: NSFont.systemFont(ofSize: 16, weight: .semibold)])
@@ -142,16 +156,17 @@ final class MainWindow: NSWindowController, NSWindowDelegate {
         let inDetail = !stack.isEmpty
         back.isHidden = !inDetail
         back.frame = NSRect(x: 220, y: 16, width: 90, height: 28)
-        var x: CGFloat = inDetail ? 330 : 220
+        var x: CGFloat = 2
         for (b, k) in [(movies, "movie"), (shows, "show")] {
             let on = k == kind
             b.attributedTitle = NSAttributedString(string: b.title, attributes: [
-                .foregroundColor: on ? NSColor.white : Look.dim,
-                .font: NSFont.systemFont(ofSize: 17, weight: on ? .bold : .medium)])
-            let w = b.attributedTitle.size().width + 20
-            b.frame = NSRect(x: x, y: 16, width: w, height: 28)
-            x += w + 8
+                .foregroundColor: on ? Look.deep : NSColor.white,
+                .font: NSFont.systemFont(ofSize: 14, weight: .semibold)])
+            b.layer?.backgroundColor = (on ? NSColor(calibratedWhite: 1, alpha: 0.92) : NSColor.clear).cgColor
+            b.frame = NSRect(x: x, y: 2, width: 120, height: 28)
+            x += 120
         }
+        picker.frame = NSRect(x: (bar.bounds.width - 244) / 2, y: 14, width: 244, height: 32)
         status.frame = NSRect(x: bar.bounds.width - 460, y: 20, width: 440, height: 20)
         status.alignment = .right
     }
@@ -190,15 +205,20 @@ final class SetupPage: Page {
     init(onDone: @escaping () -> Void) {
         note = Look.wrapping("", size: 14, color: Look.dim)
         super.init(frame: .zero)
-        let logo = Look.label("SHOWS", size: 54, weight: .black, color: Look.accent)
-        let intro = Look.wrapping("Your Movies and TV Shows from Google Drive. Type in the app's Google client secret once (from Google Cloud Console, Credentials, the \"Shows\" Desktop app client), and, if you have one, a TMDB key for posters.", size: 15, color: Look.text)
+        let logo = NSImageView()
+        logo.image = Bundle.main.image(forResource: "emblem")
+        logo.imageScaling = .scaleProportionallyUpOrDown
+        let name = Look.label("Woodruff Watch", size: 30, weight: .bold)
+        name.frame = NSRect(x: 76, y: 14, width: 400, height: 38)
+        box.addSubview(name)
+        let intro = Look.wrapping("Your Movies and TV Shows from Google Drive. Type in the app's Google client secret once (from Google Cloud Console, Credentials, the Desktop app client made for this Mac), and, if you have one, a TMDB key for posters.", size: 15, color: Look.text)
         secret.placeholderString = "Google client secret"
         secret.stringValue = Google.secret ?? ""
         tmdb.placeholderString = "TMDB key or read token (optional, for posters)"
         tmdb.stringValue = TMDB.key ?? ""
         for f in [secret, tmdb] as [NSTextField] { f.font = NSFont.systemFont(ofSize: 15); f.focusRingType = .none }
         [logo, intro, secret, tmdb, go, note].forEach { box.addSubview($0) }
-        logo.frame = NSRect(x: 0, y: 0, width: 400, height: 64)
+        logo.frame = NSRect(x: 0, y: 0, width: 64, height: 64)
         intro.frame = NSRect(x: 0, y: 80, width: 480, height: 80)
         secret.frame = NSRect(x: 0, y: 176, width: 480, height: 26)
         tmdb.frame = NSRect(x: 0, y: 214, width: 480, height: 26)
