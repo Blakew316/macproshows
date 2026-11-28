@@ -145,7 +145,16 @@ final class MainWindow: NSWindowController, NSWindowDelegate, NSTextFieldDelegat
         DispatchQueue.main.async { w.makeFirstResponder(nil) }
     }
 
+    private var clickWatch: Any?
+
     private func build() {
+        // A click anywhere but the search box takes the typing out of it.
+        clickWatch = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] e in
+            guard let self = self, e.window === self.window, self.search.currentEditor() != nil else { return e }
+            let p = self.searchPill.convert(e.locationInWindow, from: nil)
+            if !self.searchPill.bounds.contains(p) { self.leaveSearch() }
+            return e
+        }
         guard let content = window?.contentView else { return }
         let backdrop = Backdrop(frame: content.bounds)
         backdrop.autoresizingMask = [.width, .height]
@@ -241,11 +250,17 @@ final class MainWindow: NSWindowController, NSWindowDelegate, NSTextFieldDelegat
     @objc private func showShows() { search.stringValue = ""; clear.isHidden = true; openSection("show", keepScroll: false) }
     @objc private func clearSearch() { search.stringValue = ""; searched() }
 
+    /// Out of the search box (a click elsewhere, Esc): the typing's over, and the phone's keyboard goes with it.
+    private func leaveSearch() {
+        if search.currentEditor() != nil { window?.makeFirstResponder(nil) }
+    }
+
     func controlTextDidChange(_ obj: Notification) { searched() }
     /// Esc empties the box.
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
         guard selector == #selector(NSResponder.cancelOperation(_:)) else { return false }
         clearSearch()
+        leaveSearch()
         return true
     }
 

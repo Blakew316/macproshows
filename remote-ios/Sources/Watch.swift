@@ -146,8 +146,10 @@ struct Billboard: View {
         let t = titles.isEmpty ? nil : titles[min(page, titles.count - 1)]
         ZStack(alignment: .bottomLeading) {
             if let t {
-                Picture(t.backdrop ?? t.poster) { Look.mid }
-                    .frame(height: 560)
+                // The picture fills the space without setting its size (a wide one would widen the whole page).
+                Color.clear
+                    .frame(maxWidth: .infinity).frame(height: 560)
+                    .overlay { Picture(t.backdrop ?? t.poster) { Look.mid } }
                     .clipped()
                     .id(t.id)
                     .transition(.opacity)
@@ -328,8 +330,9 @@ struct TitleSheet: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                Picture(item.backdrop ?? item.poster) { Look.mid }
-                    .frame(height: 300)
+                Color.clear
+                    .frame(maxWidth: .infinity).frame(height: 300)
+                    .overlay { Picture(item.backdrop ?? item.poster) { Look.mid } }
                     .clipped()
                     .overlay { LinearGradient(colors: [.clear, .clear, Color(white: 0.07)], startPoint: .top, endPoint: .bottom) }
                 VStack(alignment: .leading, spacing: 14) {
