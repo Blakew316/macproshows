@@ -47,11 +47,29 @@ struct RootView: View {
     }
 }
 
-/// Whether the Mac Pro is there: a small glass chip.
+/// Whether the Mac Pro is there: a small glass chip; beside it, Update when there's a newer build of this app.
 struct StatusChip: View {
     @EnvironmentObject var hub: Hub
+    @Environment(\.openURL) private var openURL
 
     var body: some View {
+        HStack(spacing: 8) {
+            chip
+            if let link = hub.update {
+                Button { openURL(link) } label: {
+                    Text("Update").font(.footnote.weight(.bold))
+                        .padding(.horizontal, 12).padding(.vertical, 7)
+                        .foregroundStyle(.black)
+                        .background(Capsule().fill(.white))
+                }
+                .buttonStyle(PressScale())
+                .transition(.scale.combined(with: .opacity))
+            }
+        }
+        .animation(.spring(response: 0.35), value: hub.update)
+    }
+
+    private var chip: some View {
         HStack(spacing: 7) {
             Circle().fill(colour).frame(width: 7, height: 7)
             Text(words).font(.footnote.weight(.semibold))

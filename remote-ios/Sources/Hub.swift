@@ -72,6 +72,18 @@ final class Hub: ObservableObject {
     @Published var state = MacState()
     @Published var library = LibraryList()
     @Published var libraryLoaded = false
+    /// A newer build of this app on the Mac Studio, and the address that installs it.
+    @Published var update: URL?
+
+    func checkForUpdate() {
+        guard let r = request("/phone/latest") else { return }
+        session.dataTask(with: r) { [weak self] data, _, _ in
+            guard let d = data, let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+                  let latest = j["build"] as? Int, let link = (j["install"] as? String).flatMap(URL.init(string:)) else { return }
+            let mine = Int(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "") ?? 0
+            DispatchQueue.main.async { self?.update = latest > mine ? link : nil }
+        }.resume()
+    }
 
     func item(_ id: String?) -> Item? {
         guard let id else { return nil }
@@ -104,6 +116,7 @@ final class Hub: ObservableObject {
         refresh()
         loadLibrary()
         connect()
+        checkForUpdate()
         // Asked for every second only while the live line is down (it brings the state as it changes).
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             guard let self, self.socket == nil || !self.live else { return }

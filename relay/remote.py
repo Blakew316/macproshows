@@ -345,6 +345,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(data)
             return
+        if path == "/phone/latest":
+            # The newest iPhone app, and the address that installs it (for the app's own Update button).
+            token = keyfile("install.key")
+            try:
+                build = int(open(IPA_BUILD).read().strip())
+            except (OSError, ValueError):
+                build = 0
+            manifest = keyfile("remote.url").rstrip("/") + "/install/" + token + "/manifest.plist"
+            return self.answer(200, {"build": build,
+                                     "install": "itms-services://?action=download-manifest&url=" + quote(manifest, safe="")})
         if path == "/phone/state":
             with cond:
                 online = time.time() - state["seen"] < ONLINE
