@@ -17,6 +17,7 @@ shared with the Woodruff apps.
 
 The Mac Pro can't play 4K itself. For a film bigger than 1080p, the app asks the Mac Studio's converter
 (`relay/relay.py`, port 8790), which fetches the film from Drive and converts it to 1080p as it plays with Apple's
-hardware video engine (ffmpeg, h264_videotoolbox), so the Mac Studio's processor is barely used. Everything else
+hardware video engine (ffmpeg with VideoToolbox: decoding, resizing and encoding all on the media engine; a 4K film
+costs about half of one processor core while it converts, about six times faster than it plays). Everything else
 plays straight from Drive. Set it up once on the Mac Studio: `./relay/install.sh` (runs at login, kept running; log
 in `~/Library/Logs/macproshows-relay.log`). The Mac Studio has to be on for 4K films.

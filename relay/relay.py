@@ -65,25 +65,27 @@ def start(file_id, start_at, token):
         d = os.path.join(ROOT, sid)
         os.makedirs(d)
         url = "https://www.googleapis.com/drive/v3/files/%s?alt=media&supportsAllDrives=true" % file_id
-        cmd = [FFMPEG, "-hide_banner", "-loglevel", "error", "-nostdin",
-               "-headers", "Authorization: Bearer %s\r\n" % token,
-               "-ss", str(max(0.0, start_at)), "-i", url,
-               "-map", "0:v:0", "-map", "0:a:0?",
-               # 1080p at most (keeping its shape), 8-bit for the Mac Pro's decoder.
-               "-vf", "scale='min(1920,iw)':-2:flags=bicubic,format=yuv420p",
-               "-c:v", "h264_videotoolbox", "-b:v", "8M", "-maxrate", "10M", "-bufsize", "16M",
-               "-profile:v", "high", "-allow_sw", "1",
-               "-c:a", "aac", "-ac", "2", "-b:a", "192k",
-               "-f", "hls", "-hls_time", "6", "-hls_list_size", "0", "-hls_playlist_type", "event",
-               "-hls_segment_filename", os.path.join(d, "part%05d.ts"), os.path.join(d, "index.m3u8")]
+        cmd = command(url, token, start_at, d, hardware=True)
         err = open(os.path.join(d, "ffmpeg.log"), "w")
         proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=err)
         sessions[sid] = {"proc": proc, "dir": d, "seen": time.time()}
         log("started %s: %s from %.0f s" % (sid, file_id, start_at))
     # Ready once two parts are listed (about twelve seconds of film).
     playlist = os.path.join(d, "index.m3u8")
-    for _ in range(120):
+    hardware = True
+    for _ in range(150):
         time.sleep(0.5)
+        if proc.poll() is not None and not os.path.exists(playlist) and hardware:
+            # The video engine couldn't decode it: the processor does that part instead.
+            hardware = False
+            log("%s: the video engine couldn't take it; converting on the processor" % sid)
+            with lock:
+                if sid not in sessions:
+                    return None, "stopped"
+                err = open(os.path.join(d, "ffmpeg.log"), "w")
+                proc = subprocess.Popen(command(url, token, start_at, d, hardware=False), stdout=subprocess.DEVNULL, stderr=err)
+                sessions[sid]["proc"] = proc
+            continue
         if proc.poll() is not None and not os.path.exists(playlist):
             with open(os.path.join(d, "ffmpeg.log")) as f:
                 why = f.read().strip().splitlines()[-1:] or ["it stopped"]
@@ -98,6 +100,27 @@ def start(file_id, start_at, token):
     with lock:
         stop(sid)
     return None, "it took too long to start"
+
+
+def command(url, token, start_at, d, hardware):
+    """ffmpeg reading the film from Drive and writing 1080p HLS into [d]. [hardware]: decoding and resizing on the
+    video engine too (a 4K film then costs about half of one core while it converts, against three for the
+    processor's resize)."""
+    head = [FFMPEG, "-hide_banner", "-loglevel", "error", "-nostdin"]
+    if hardware:
+        head += ["-hwaccel", "videotoolbox", "-hwaccel_output_format", "videotoolbox_vld"]
+        scale = "scale_vt=w='min(1920,iw)':h=-2:color_matrix=bt709:color_primaries=bt709:color_transfer=bt709"
+    else:
+        scale = "scale='min(1920,iw)':-2:flags=bicubic,format=yuv420p"
+    return head + [
+        "-headers", "Authorization: Bearer %s\r\n" % token,
+        "-ss", str(max(0.0, start_at)), "-i", url,
+        "-map", "0:v:0", "-map", "0:a:0?",
+        "-vf", scale,
+        "-c:v", "h264_videotoolbox", "-b:v", "8M", "-maxrate", "10M", "-bufsize", "16M", "-profile:v", "high",
+        "-c:a", "aac", "-ac", "2", "-b:a", "192k",
+        "-f", "hls", "-hls_time", "6", "-hls_list_size", "0", "-hls_playlist_type", "event",
+        "-hls_segment_filename", os.path.join(d, "part%05d.ts"), os.path.join(d, "index.m3u8")]
 
 
 def home(addr):
