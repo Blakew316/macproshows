@@ -24,6 +24,9 @@ ROOT = os.path.expanduser("~/Library/Caches/macproshows-relay")
 FFMPEG = next((p for p in ("/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg") if os.path.exists(p)), "ffmpeg")
 IDLE = 600
 LOG = os.path.expanduser("~/Library/Logs/macproshows-relay.log")
+# The newest build of the Mac Pro's app, put here by the Mac Studio's build (macproshows-build.sh): version.json and
+# app.zip. The app looks at /app/version and downloads /app/download to update itself.
+RELEASE = os.path.expanduser("~/Library/Application Support/macproshows-release")
 
 lock = threading.Lock()
 sessions = {}  # id -> {"proc", "dir", "seen"}
@@ -148,6 +151,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
         u = urlparse(self.path)
         if u.path == "/ping":
             return self.answer(200, json.dumps({"ok": True}))
+        if u.path in ("/app/version", "/app/download"):
+            name = "version.json" if u.path.endswith("version") else "app.zip"
+            path = os.path.join(RELEASE, name)
+            if not os.path.exists(path):
+                return self.answer(404, "{}")
+            with open(path, "rb") as f:
+                data = f.read()
+            return self.answer(200, data, "application/json" if name.endswith("json") else "application/zip")
         if u.path == "/start":
             q = parse_qs(u.query)
             auth = self.headers.get("Authorization", "")

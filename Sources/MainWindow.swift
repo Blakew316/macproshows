@@ -12,6 +12,8 @@ final class MainWindow: NSWindowController, NSWindowDelegate {
     private var page: Page?
     private var stack: [Page] = []   // pages opened over a section, for Back
     private var player: PlayerWindow?
+    /// A film is open (the updater waits for it to close).
+    var playing: Bool { return player != nil }
 
     convenience init() {
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 800),

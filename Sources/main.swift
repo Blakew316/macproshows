@@ -11,6 +11,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         m.window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         if Check.on { Check.run(m) }
+        Updater.busy = { [weak m] in m?.playing ?? false }
+        Updater.start()
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { return true }
