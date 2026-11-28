@@ -1,4 +1,4 @@
-// The Remote's iPhone icon: Woodruff's emblem turned gold, so it isn't mistaken for Woodruff's own. Made on the
+// The Remote's iPhone icon: Woodruff's emblem turned hot rod red, so it isn't mistaken for Woodruff's own. Made on the
 // Mac Studio by build.sh from the Mac app's icon: cropped to the icon's square (iOS rounds the corners itself), the hue
 // turned, on a solid dark ground (no see-through corners).
 // xcrun swift make-icon.swift <in.png> <out.png>
@@ -12,10 +12,10 @@ let size = input.extent.width
 let body = size * 824 / 1024
 let crop = input.cropped(to: CGRect(x: (size - body) / 2, y: (size - body) / 2, width: body, height: body))
     .transformed(by: CGAffineTransform(translationX: -(size - body) / 2, y: -(size - body) / 2))
-let gold = crop.applyingFilter("CIHueAdjust", parameters: [kCIInputAngleKey: 3.35])
-    .applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 1.15, kCIInputBrightnessKey: 0.0, kCIInputContrastKey: 1.05])
-let ground = CIImage(color: CIColor(red: 0.10, green: 0.07, blue: 0.04)).cropped(to: gold.extent)
-let out = gold.composited(over: ground).transformed(by: CGAffineTransform(scaleX: 1024 / body, y: 1024 / body))
+let red = crop.applyingFilter("CIHueAdjust", parameters: [kCIInputAngleKey: 2.72])
+    .applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 1.45, kCIInputBrightnessKey: 0.0, kCIInputContrastKey: 1.08])
+let ground = CIImage(color: CIColor(red: 0.09, green: 0.015, blue: 0.02)).cropped(to: red.extent)
+let out = red.composited(over: ground).transformed(by: CGAffineTransform(scaleX: 1024 / body, y: 1024 / body))
 let ctx = CIContext()
 guard let cg = ctx.createCGImage(out, from: CGRect(x: 0, y: 0, width: 1024, height: 1024)) else { exit(1) }
 let rep = NSBitmapImageRep(cgImage: cg)
