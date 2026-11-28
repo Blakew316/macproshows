@@ -1,9 +1,8 @@
 import AppKit
 
-/// Keeps the app up to date by itself, looked at as the app opens and every ten minutes. Two places hold the newest
-/// build: the Mac Studio (relay/relay.py there serves it at /app) and iCloud Drive (the Mac Studio leaves
-/// "Woodruff Watch for Mac Pro.zip" there). The Mac Studio first; when it doesn't answer, iCloud Drive, which needs no
-/// home network. A newer build is unpacked, put in this app's place and opened; never while a film is playing (then
+/// Keeps the app up to date by itself, looked at as the app opens and every ten minutes. The newest build is at the
+/// Mac Studio, on the home network (relay/relay.py) and from anywhere (relay/remote.py, through Tailscale Funnel), and
+/// in iCloud Drive ("Woodruff Watch for Mac Pro.zip"): asked for in that order. A newer build is unpacked, put in this app's place and opened; never while a film is playing (then
 /// it waits for the next look).
 enum Updater {
     static var current: Int { return Int(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "") ?? 0 }
@@ -45,11 +44,20 @@ enum Updater {
             return
         }
         working = true
-        Studio.find { host in
-            if let host = host {
-                fetch("http://\(host):8790/app") { done in if !done { fromCloud() } }
+        // The Mac Studio at home; else the Mac Studio from anywhere (Tailscale Funnel, behind the remote's key);
+        // else iCloud Drive.
+        func outside() {
+            if let base = Remote.base, let key = Remote.key {
+                fetch(base + "/app", key: key) { done in if !done { fromCloud() } }
             } else {
                 fromCloud()
+            }
+        }
+        Studio.find { host in
+            if let host = host {
+                fetch("http://\(host):8790/app") { done in if !done { outside() } }
+            } else {
+                outside()
             }
         }
     }
@@ -57,14 +65,20 @@ enum Updater {
     private static func finish() { DispatchQueue.main.async { working = false } }
 
     /// From the Mac Studio; [then] says whether that settled it (false: try iCloud Drive).
-    private static func fetch(_ base: String, then: @escaping (Bool) -> Void) {
-        URLSession.shared.dataTask(with: URL(string: base + "/version")!) { data, resp, _ in
+    private static func fetch(_ base: String, key: String? = nil, then: @escaping (Bool) -> Void) {
+        func ask(_ path: String) -> URLRequest {
+            var r = URLRequest(url: URL(string: base + path)!)
+            r.timeoutInterval = 30
+            if let k = key { r.setValue(k, forHTTPHeaderField: "X-Remote-Key") }
+            return r
+        }
+        URLSession.shared.dataTask(with: ask("/version")) { data, resp, _ in
             guard (resp as? HTTPURLResponse)?.statusCode == 200,
                   let j = data.flatMap({ try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }) ?? nil,
                   let build = j["build"] as? Int else { Log.note("no version from \(base)"); then(false); return }
             guard build > current else { finish(); then(true); return }
-            Log.note("build \(build) is ready on the Mac Studio; downloading")
-            URLSession.shared.downloadTask(with: URL(string: base + "/download")!) { file, resp, _ in
+            Log.note("build \(build) is ready at \(base); downloading")
+            URLSession.shared.downloadTask(with: ask("/download")) { file, resp, _ in
                 guard (resp as? HTTPURLResponse)?.statusCode == 200, let file = file else { Log.note("the download failed"); then(false); return }
                 let ok = unpack(file, move: true, expect: build)
                 then(ok)

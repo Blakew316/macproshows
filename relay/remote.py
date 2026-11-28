@@ -10,6 +10,7 @@ The Mac Pro:  GET  /mac/wait     waits (25 s at most) for what the phone asked, 
               POST /mac/state    what it's playing, where, the volume
               POST /mac/library  its movies and shows, for the phone to browse
               POST /mac/reply    the answer to a question the phone asked (/phone/ask)
+              GET  /app/version, /app/download   its own updates (as relay.py serves them at home)
 The phone:    GET  /phone/state  the Mac Pro's state, and whether it's there
               GET  /phone/library
               POST /phone/cmd    a command, or {"batch": [...]} several (the trackpad sends its moves this way)
@@ -30,6 +31,9 @@ from urllib.parse import urlparse
 PORT = 8792
 KEYS = os.path.expanduser("~/Developer/macproshows-keys.txt")
 LOG = os.path.expanduser("~/Library/Logs/macproshows-remote.log")
+# The Mac Pro's app updates, as relay.py serves them on the home network (publish.sh puts them here): the same here,
+# behind the key, so the Mac Pro updates from anywhere.
+RELEASE = os.path.expanduser("~/Library/Application Support/macproshows-release")
 WAIT = 25
 ONLINE = 40  # the Mac Pro counts as there when it asked within this many seconds
 
@@ -96,6 +100,21 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 del queue[:]
                 state["seen"] = time.time()
             return self.answer(200, got)
+        if path in ("/app/version", "/app/download"):
+            log("asked for %s" % path)
+            name = "version.json" if path.endswith("version") else "app.zip"
+            try:
+                with open(os.path.join(RELEASE, name), "rb") as f:
+                    data = f.read()
+            except OSError:
+                return self.answer(404, {})
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json" if name.endswith("json") else "application/zip")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(data)
+            return
         if path == "/phone/state":
             with cond:
                 online = time.time() - state["seen"] < ONLINE
