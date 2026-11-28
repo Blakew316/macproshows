@@ -232,7 +232,7 @@ final class SetupPage: Page {
             if needsSecret {
                 let s = self.secret.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !s.isEmpty else { self.note.stringValue = "Type in the client secret first."; return }
-                Keychain.set(s, for: "google.secret")
+                Google.keepSecret(s)
             }
             self.note.stringValue = "Sign in in the browser window that opened, then come back here."
             Google.signIn { error in

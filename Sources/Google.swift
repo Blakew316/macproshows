@@ -5,12 +5,15 @@ import CommonCrypto
 /// back to a one-time listener on this Mac (127.0.0.1), and the sign-in is kept in the keychain. Read-only access to
 /// Drive: the app never changes anything there.
 enum Google {
-    static let clientID = "744508604699-ir1res4u83oql5j63jcdprpv22prtluu.apps.googleusercontent.com"
+    static let clientID = "744508604699-82l1fgi7qtl39sb0u0f9rduq31vfmumt.apps.googleusercontent.com"
     static let scope = "https://www.googleapis.com/auth/drive.readonly"
 
     /// The client's secret (Google asks for it even from a desktop app), typed in once on this Mac.
-    static var secret: String? { Keychain.get("google.secret") ?? BuiltIn.get("google.secret") }
-    static var signedIn: Bool { Keychain.get("google.refresh") != nil }
+    /// What's kept for this client (a secret typed in, the sign-in): kept under its id, so a new client starts clean.
+    private static var tag: String { return String(clientID.prefix(24)) }
+    static var secret: String? { BuiltIn.get("google.secret") ?? Keychain.get("google.secret.\(tag)") }
+    static var signedIn: Bool { Keychain.get("google.refresh.\(tag)") != nil }
+    static func keepSecret(_ s: String) { Keychain.set(s, for: "google.secret.\(tag)") }
 
     private static var access: String?
     private static var expires = Date.distantPast
@@ -24,7 +27,7 @@ enum Google {
     }
 
     static func signOut() {
-        Keychain.set(nil, for: "google.refresh")
+        Keychain.set(nil, for: "google.refresh.\(tag)")
         lock.lock(); access = nil; expires = .distantPast; lock.unlock()
     }
 
@@ -65,7 +68,7 @@ enum Google {
                     case .failure(let e): done(e)
                     case .success(let j):
                         guard let refresh = j["refresh_token"] as? String else { done(Failure("Google gave no lasting sign-in. Try again.")); return }
-                        Keychain.set(refresh, for: "google.refresh")
+                        Keychain.set(refresh, for: "google.refresh.\(tag)")
                         keep(j)
                         done(nil)
                     }
@@ -85,7 +88,7 @@ enum Google {
         let first = waiting.count == 1
         lock.unlock()
         guard first else { return }
-        guard let refresh = Keychain.get("google.refresh"), let secret = secret else {
+        guard let refresh = Keychain.get("google.refresh.\(tag)"), let secret = secret else {
             finish(.failure(Failure("Not signed in to Google.")))
             return
         }
@@ -130,7 +133,7 @@ enum Google {
             let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
             guard code == 200, let json = j else {
                 let why = (j?["error_description"] as? String) ?? (j?["error"] as? String) ?? "HTTP \(code)"
-                if (j?["error"] as? String) == "invalid_grant" { Keychain.set(nil, for: "google.refresh") }
+                if (j?["error"] as? String) == "invalid_grant" { Keychain.set(nil, for: "google.refresh.\(tag)") }
                 done(.failure(Failure("Google turned down the sign-in: \(why)")))
                 return
             }
