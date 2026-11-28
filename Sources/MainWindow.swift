@@ -8,26 +8,29 @@ final class PassThrough: FlippedView {
     }
 }
 
-/// The search box without its own border (it sits in a capsule): the magnifier, the words and the clear button each
-/// get their own room, which a borderless search field otherwise draws over one another.
-final class PillSearch: NSSearchField {
-    override class var cellClass: AnyClass? { get { return PillSearchCell.self } set {} }
-}
-
-final class PillSearchCell: NSSearchFieldCell {
-    override func searchButtonRect(forBounds r: NSRect) -> NSRect { return NSRect(x: r.minX, y: r.minY, width: 22, height: r.height) }
-    override func cancelButtonRect(forBounds r: NSRect) -> NSRect { return NSRect(x: r.maxX - 22, y: r.minY, width: 22, height: r.height) }
-    override func searchTextRect(forBounds r: NSRect) -> NSRect { return NSRect(x: r.minX + 24, y: r.minY, width: max(0, r.width - 48), height: r.height) }
-    override func drawingRect(forBounds r: NSRect) -> NSRect {
-        let t = searchTextRect(forBounds: r)
-        return NSRect(x: t.minX, y: r.minY + 3, width: t.width, height: r.height - 3)
+/// The search box's magnifier, drawn (the same on every macOS).
+final class Magnifier: NSView {
+    override var isFlipped: Bool { return true }
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor(calibratedWhite: 1, alpha: 0.6).setStroke()
+        let ring = NSBezierPath(ovalIn: NSRect(x: 1.5, y: 1.5, width: 9, height: 9))
+        ring.lineWidth = 1.6
+        ring.stroke()
+        let handle = NSBezierPath()
+        handle.move(to: NSPoint(x: 9.2, y: 9.2))
+        handle.line(to: NSPoint(x: 13, y: 13))
+        handle.lineWidth = 1.8
+        handle.lineCapStyle = .round
+        handle.stroke()
     }
 }
 
 /// The one window: the page, and floating over its top the Movies | TV Shows switch and the search box.
-final class MainWindow: NSWindowController, NSWindowDelegate {
+final class MainWindow: NSWindowController, NSWindowDelegate, NSTextFieldDelegate {
     private let bar = PassThrough()
-    private let search = PillSearch()
+    private let search = NSTextField()
+    private let magnifier = Magnifier()
+    private let clear = NSButton()
     private let searchPill = FlippedView()
     private let picker = FlippedView()
     private let scroll = NSScrollView()
@@ -88,18 +91,25 @@ final class MainWindow: NSWindowController, NSWindowDelegate {
             pill.layer?.borderColor = NSColor(calibratedWhite: 1, alpha: 0.14).cgColor
             bar.addSubview(pill)
         }
-        search.placeholderString = "Search movies and shows"
+        search.placeholderAttributedString = NSAttributedString(string: "Search movies and shows", attributes: [
+            .foregroundColor: NSColor(calibratedWhite: 1, alpha: 0.5), .font: NSFont.systemFont(ofSize: 14)])
         search.font = NSFont.systemFont(ofSize: 14)
-        search.sendsSearchStringImmediately = false
-        search.sendsWholeSearchString = false
-        search.target = self
-        search.action = #selector(searched)
+        search.delegate = self
+        search.cell?.usesSingleLineMode = true
+        search.cell?.isScrollable = true
         search.isBezeled = false
         search.isBordered = false
         search.drawsBackground = false
         search.focusRingType = .none
         search.textColor = NSColor.white
         searchPill.addSubview(search)
+        searchPill.addSubview(magnifier)
+        clear.isBordered = false
+        clear.attributedTitle = NSAttributedString(string: "✕", attributes: [.foregroundColor: NSColor(calibratedWhite: 1, alpha: 0.6), .font: NSFont.systemFont(ofSize: 12, weight: .semibold)])
+        clear.target = self
+        clear.action = #selector(clearSearch)
+        clear.isHidden = true
+        searchPill.addSubview(clear)
         status.shadow = lift
         for (b, title, sel) in [(movies, "Movies", #selector(showMovies)), (shows, "TV Shows", #selector(showShows))] {
             b.title = title
@@ -142,12 +152,22 @@ final class MainWindow: NSWindowController, NSWindowDelegate {
         }
     }
 
-    @objc private func showMovies() { search.stringValue = ""; openSection("movie", keepScroll: false) }
-    @objc private func showShows() { search.stringValue = ""; openSection("show", keepScroll: false) }
+    @objc private func showMovies() { search.stringValue = ""; clear.isHidden = true; openSection("movie", keepScroll: false) }
+    @objc private func showShows() { search.stringValue = ""; clear.isHidden = true; openSection("show", keepScroll: false) }
+    @objc private func clearSearch() { search.stringValue = ""; searched() }
+
+    func controlTextDidChange(_ obj: Notification) { searched() }
+    /// Esc empties the box.
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        guard selector == #selector(NSResponder.cancelOperation(_:)) else { return false }
+        clearSearch()
+        return true
+    }
 
     /// Each letter typed shows what matches; an empty box goes back to the section.
     @objc private func searched() {
         let q = search.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        clear.isHidden = search.stringValue.isEmpty
         if q.isEmpty { openSection(kind, keepScroll: false); return }
         stack = []
         setPage(SearchPage(q, open: { [weak self] t in self?.open(t) }), showsBar: true)
@@ -227,7 +247,9 @@ final class MainWindow: NSWindowController, NSWindowDelegate {
         picker.frame = NSRect(x: (bar.bounds.width - 244) / 2, y: 14, width: 244, height: 32)
         let searchWidth = min(244, max(160, (bar.bounds.width - 244) / 2 - 48))
         searchPill.frame = NSRect(x: bar.bounds.width - 24 - searchWidth, y: 14, width: searchWidth, height: 32)
-        search.frame = NSRect(x: 8, y: 5, width: searchWidth - 16, height: 22)
+        magnifier.frame = NSRect(x: 12, y: 9, width: 15, height: 15)
+        search.frame = NSRect(x: 34, y: 7, width: searchWidth - 34 - 30, height: 18)
+        clear.frame = NSRect(x: searchWidth - 30, y: 4, width: 24, height: 24)
         // "Updating…": at the left, after Back when there is one.
         let left: CGFloat = inDetail ? 184 : 84
         status.frame = NSRect(x: left, y: 21, width: max(0, picker.frame.minX - left - 16), height: 20)
