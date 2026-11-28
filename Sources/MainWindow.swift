@@ -68,7 +68,7 @@ final class MainWindow: NSWindowController, NSWindowDelegate {
 
     /// Signed in: the library (as kept, then read again). Not yet: the setup page.
     func start() {
-        guard Google.signedIn else { setPage(SetupPage(onDone: { [weak self] in self?.start() }), showsBar: false); return }
+        guard Google.signedIn || Check.on else { setPage(SetupPage(onDone: { [weak self] in self?.start() }), showsBar: false); return }
         openSection(kind, keepScroll: false)
         refresh()
     }
@@ -94,6 +94,13 @@ final class MainWindow: NSWindowController, NSWindowDelegate {
         setPage(BrowsePage(kind: k, open: { [weak self] t in self?.open(t) }, play: { [weak self] t in self?.playTitle(t) }), showsBar: true)
         if keepScroll { scroll.contentView.scroll(to: NSPoint(x: 0, y: y)); scroll.reflectScrolledClipView(scroll.contentView) }
     }
+
+    /// The film check's steps (`Check`).
+    func checkOpenFirst(_ kind: String) {
+        openSection(kind, keepScroll: false)
+        if let t = (kind == "movie" ? Library.shared.movies : Library.shared.shows).first { open(t) }
+    }
+    func checkSection(_ kind: String) { openSection(kind, keepScroll: false) }
 
     private func open(_ t: Title) {
         if let p = page { stack.append(p) }

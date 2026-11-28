@@ -10,6 +10,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         m.showWindow(nil)
         m.window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+        if Check.on { Check.run(m) }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { return true }

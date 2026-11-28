@@ -43,6 +43,19 @@ final class Library {
     private struct Saved: Codable { var movies: [Title]; var shows: [Title]; var updated: Date? }
 
     init() {
+        if Check.on {
+            func t(_ id: String, _ kind: String, _ name: String, _ year: Int, _ added: String) -> Title {
+                return Title(id: id, kind: kind, name: name, title: name, year: year, file: kind == "movie" ? id : nil, added: added,
+                             thumb: nil, poster: nil, backdrop: nil,
+                             overview: "A sample title for checking how the window looks, with a story long enough to wrap onto a second line or a third.", looked: true)
+            }
+            movies = ["The Matrix", "Inception", "Interstellar", "Dune", "Heat", "Alien", "Arrival", "Gladiator", "Jaws", "Up", "Coco", "Her"]
+                .enumerated().map { t("m\($0.offset)", "movie", $0.element, 1990 + $0.offset, "2026-0\($0.offset % 9 + 1)-01") }
+            shows = ["Breaking Bad", "The Office", "Severance", "Succession", "Dark", "Lost", "Fargo", "Chernobyl"]
+                .enumerated().map { t("s\($0.offset)", "show", $0.element, 2005 + $0.offset, "2026-0\($0.offset % 9 + 1)-01") }
+            updated = Date()
+            return
+        }
         if let d = try? Data(contentsOf: file), let s = try? JSONDecoder().decode(Saved.self, from: d) {
             movies = s.movies; shows = s.shows; updated = s.updated
         }
@@ -60,7 +73,7 @@ final class Library {
 
     /// Reads both folders again; [done] with nil, or why it couldn't.
     func refresh(_ done: @escaping (String?) -> Void) {
-        guard !busy else { done(nil); return }
+        guard !busy, !Check.on else { done(nil); return }
         busy = true
         Drive.findFolder(["Movies", "Movie", "Films"]) { moviesID in
             Drive.findFolder(["TV Shows", "TV shows", "TV", "Shows", "Series"]) { showsID in
@@ -137,6 +150,14 @@ final class Library {
 
     /// A show's episodes: its season folders' videos (or its own, as season 1), in order.
     func episodes(of show: Title, _ done: @escaping ([Episode]) -> Void) {
+        if Check.on {
+            let eps = (1...2).flatMap { s in (1...6).map { e in
+                Episode(file: Drive.File(id: "\(show.id)-\(s)-\(e)", name: "S\(s)E\(e)", mimeType: "video/mp4", size: 0, created: "",
+                                         thumbnail: nil, durationMs: 2_820_000),
+                        season: s, number: e, label: "E\(e) · Episode \(e)") } }
+            DispatchQueue.main.async { done(eps) }
+            return
+        }
         Drive.children(show.id) { r in
             guard case .success(let top) = r else { done([]); return }
             var out: [Episode] = top.filter { $0.isVideo }.map { Self.episode($0, season: nil) }
