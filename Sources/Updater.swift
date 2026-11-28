@@ -11,8 +11,12 @@ enum Updater {
     private static var working = false
     static var busy: () -> Bool = { false }
 
-    static let cloudZip = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs/Woodruff Watch for Mac Pro.zip")
+    /// (`-updateZip <path>` reads another copy instead, for testing this route on a Mac whose iCloud Drive asks first.)
+    static var cloudZip: URL {
+        if let p = UserDefaults.standard.string(forKey: "updateZip") { return URL(fileURLWithPath: p) }
+        return FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs/Woodruff Watch for Mac Pro.zip")
+    }
 
     static func start() {
         guard !Check.on else { return }
@@ -86,6 +90,7 @@ enum Updater {
                 finish()
                 return
             }
+            Log.note("looking at \(zip.lastPathComponent) in iCloud Drive")
             let a = try? fm.attributesOfItem(atPath: zip.path)
             let stamp = "\((a?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0)-\((a?[.size] as? NSNumber)?.int64Value ?? 0)"
             guard stamp != UserDefaults.standard.string(forKey: "cloudStamp.\(current)") else { finish(); return }
@@ -117,7 +122,7 @@ enum Updater {
         let app = work.appendingPathComponent(name)
         let info = NSDictionary(contentsOf: app.appendingPathComponent("Contents/Info.plist"))
         let build = Int(info?["CFBundleVersion"] as? String ?? "") ?? 0
-        guard build > current else { return false }
+        guard build > current else { Log.note("the build there is \(build): nothing newer"); return false }
         DispatchQueue.main.async { install(app.path, build: build) }
         return true
     }
