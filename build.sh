@@ -1,6 +1,6 @@
 #!/bin/sh
 # Builds Shows.app for macOS 10.13 (High Sierra) on Intel, on a Mac with Xcode: ./build.sh
-# Out: build/Shows.app (signed with the team's development certificate when there is one, else ad hoc).
+# Out: build/Shows.app (ad-hoc signed).
 set -e
 cd "$(dirname "$0")"
 OUT=build/Shows.app
@@ -31,14 +31,8 @@ fi
 # High Sierra has no Swift in the system (it came with 10.14.4): the app carries its own.
 xcrun swift-stdlib-tool --copy --platform macosx --scan-executable "$OUT/Contents/MacOS/Shows" \
   --destination "$OUT/Contents/Frameworks" --source-libraries "$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift-5.0/macosx"
-# Signed with the team's development certificate when this Mac has one (the one Xcode keeps for the family's apps),
-# so the Mac Pro keeps its permissions (Accessibility, for the phone's trackpad) from one update to the next; an
-# ad-hoc signature, different every build, would lose them. Ad hoc only where there's no certificate.
-ID=$(security find-identity -v -p codesigning 2>/dev/null | awk '/Apple Development/ {print $2; exit}')
-if [ -n "$ID" ] && codesign --force --deep --timestamp=none --sign "$ID" "$OUT" 2>/dev/null; then
-  echo "signed with the development certificate"
-else
-  codesign --force --deep --sign - "$OUT"
-  echo "signed ad hoc"
-fi
+# Ad hoc. (Signing with the team's development certificate made a build macOS killed at launch, "Code Signature
+# Invalid", in build 24; it went back to ad hoc in build 25.)
+codesign --force --deep --sign - "$OUT"
+codesign --verify --deep --strict "$OUT"
 echo "built $OUT"
