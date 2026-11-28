@@ -8,10 +8,26 @@ final class PassThrough: FlippedView {
     }
 }
 
+/// The search box without its own border (it sits in a capsule): the magnifier, the words and the clear button each
+/// get their own room, which a borderless search field otherwise draws over one another.
+final class PillSearch: NSSearchField {
+    override class var cellClass: AnyClass? { get { return PillSearchCell.self } set {} }
+}
+
+final class PillSearchCell: NSSearchFieldCell {
+    override func searchButtonRect(forBounds r: NSRect) -> NSRect { return NSRect(x: r.minX, y: r.minY, width: 22, height: r.height) }
+    override func cancelButtonRect(forBounds r: NSRect) -> NSRect { return NSRect(x: r.maxX - 22, y: r.minY, width: 22, height: r.height) }
+    override func searchTextRect(forBounds r: NSRect) -> NSRect { return NSRect(x: r.minX + 24, y: r.minY, width: max(0, r.width - 48), height: r.height) }
+    override func drawingRect(forBounds r: NSRect) -> NSRect {
+        let t = searchTextRect(forBounds: r)
+        return NSRect(x: t.minX, y: r.minY + 3, width: t.width, height: r.height - 3)
+    }
+}
+
 /// The one window: the page, and floating over its top the Movies | TV Shows switch and the search box.
 final class MainWindow: NSWindowController, NSWindowDelegate {
     private let bar = PassThrough()
-    private let search = NSSearchField()
+    private let search = PillSearch()
     private let searchPill = FlippedView()
     private let picker = FlippedView()
     private let scroll = NSScrollView()
