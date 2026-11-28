@@ -24,6 +24,9 @@ if ! grep -q '^remote.key=' "$KEYS" 2>/dev/null; then
   printf 'remote.key=%s\n' "$(openssl rand -hex 24)" >> "$KEYS"
   chmod 600 "$KEYS"
 fi
+if ! grep -q '^install.key=' "$KEYS" 2>/dev/null; then
+  printf 'install.key=%s\n' "$(openssl rand -hex 12)" >> "$KEYS"
+fi
 RPLIST=~/Library/LaunchAgents/com.blakew316.macproshows.remote.plist
 cat > "$RPLIST" <<PL
 <?xml version="1.0" encoding="UTF-8"?>

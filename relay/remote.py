@@ -26,7 +26,7 @@ import socketserver
 import threading
 import time
 import uuid
-from urllib.parse import urlparse
+from urllib.parse import urlparse, quote
 
 PORT = 8792
 KEYS = os.path.expanduser("~/Developer/macproshows-keys.txt")
@@ -36,6 +36,11 @@ LOG = os.path.expanduser("~/Library/Logs/macproshows-remote.log")
 RELEASE = os.path.expanduser("~/Library/Application Support/macproshows-release")
 WAIT = 25
 ONLINE = 40  # the Mac Pro counts as there when it asked within this many seconds
+
+# The iPhone app, to install from anywhere (remote-ios/build.sh makes it): a page with one button, at
+# /install/<install.key>/ (its own key from the keys file, so the link never carries the remote's key).
+IPA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "remote-ios", "build", "WoodruffRemote.ipa")
+IPA_BUILD = os.path.join(os.path.dirname(IPA), "BUILD")
 
 cond = threading.Condition()
 queue = []          # commands waiting for the Mac Pro
@@ -48,14 +53,37 @@ def log(words):
         f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + words + "\n")
 
 
-def remote_key():
+def keyfile(name):
     try:
         for line in open(KEYS):
-            if line.startswith("remote.key="):
+            if line.startswith(name + "="):
                 return line.split("=", 1)[1].strip()
     except OSError:
         pass
     return ""
+
+
+def remote_key():
+    return keyfile("remote.key")
+
+
+PAGE = """<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Woodruff Remote</title><style>
+body{margin:0;min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;
+font-family:-apple-system,system-ui,sans-serif;color:#fff;background:linear-gradient(#38536f,#1d3350,#08111f)}
+a{background:#fff;color:#08111f;text-decoration:none;font-weight:600;font-size:19px;padding:15px 34px;border-radius:30px}
+p{color:#a8d4f5;font-size:14px;margin:0 24px;text-align:center}</style></head><body>
+<h1 style="margin:0;font-size:28px">Woodruff Remote</h1><p>Build %(build)s</p>
+<a href="itms-services://?action=download-manifest&amp;url=%(manifest)s">Install</a>
+<p>Tap Install, then Install again when iOS asks. It appears on your Home Screen as Remote.</p></body></html>"""
+
+MANIFEST = """<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict><key>items</key><array><dict>
+<key>assets</key><array><dict><key>kind</key><string>software-package</string><key>url</key><string>%(ipa)s</string></dict></array>
+<key>metadata</key><dict><key>bundle-identifier</key><string>com.blakew316.macproshows.remote</string>
+<key>bundle-version</key><string>%(build)s</string><key>kind</key><string>software</string>
+<key>title</key><string>Woodruff Remote</string></dict></dict></array></dict></plist>"""
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -87,7 +115,43 @@ class Handler(http.server.BaseHTTPRequestHandler):
         except ValueError:
             return {}
 
+    def raw(self, code, data, kind):
+        self.send_response(code)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def install(self, path):
+        parts = path.strip("/").split("/")
+        token = keyfile("install.key")
+        if len(parts) < 2 or not token or not hmac.compare_digest(token.encode(), parts[1].encode()):
+            return self.raw(404, b"Not here.", "text/plain")
+        base = keyfile("remote.url").rstrip("/") + "/install/" + token
+        try:
+            build = open(IPA_BUILD).read().strip()
+        except OSError:
+            build = "?"
+        name = parts[2] if len(parts) > 2 else ""
+        if name == "":
+            page = PAGE % {"build": build, "manifest": quote(base + "/manifest.plist", safe="")}
+            return self.raw(200, page.encode(), "text/html; charset=utf-8")
+        if name == "manifest.plist":
+            log("install: manifest")
+            return self.raw(200, (MANIFEST % {"ipa": base + "/app.ipa", "build": build}).encode(), "text/xml")
+        if name == "app.ipa":
+            log("install: app %s" % build)
+            try:
+                with open(IPA, "rb") as f:
+                    return self.raw(200, f.read(), "application/octet-stream")
+            except OSError:
+                return self.raw(404, b"Not built yet.", "text/plain")
+        return self.raw(404, b"Not here.", "text/plain")
+
     def do_GET(self):
+        if self.path.startswith("/install/"):
+            return self.install(urlparse(self.path).path)
         if not self.allowed():
             return self.answer(403, {"error": "no"})
         path = urlparse(self.path).path

@@ -24,5 +24,23 @@ xcodebuild -project WoodruffRemote.xcodeproj -scheme WoodruffRemote -configurati
   CURRENT_PROJECT_VERSION="$BUILD" build -quiet
 rm -rf build/WoodruffRemote.app
 cp -R build/dd/Build/Products/Release-iphoneos/WoodruffRemote.app build/
+# The .ipa for installing from anywhere (relay/remote.py serves it): written file by file, so no "._" files that
+# iOS would take as unsigned and throw the install away.
+/usr/bin/python3 - build/WoodruffRemote.app build/WoodruffRemote.ipa <<'PY'
+import os, sys, zipfile
+app, out = sys.argv[1], sys.argv[2]
+with zipfile.ZipFile(out + ".new", "w", zipfile.ZIP_DEFLATED) as z:
+    for root, dirs, files in os.walk(app):
+        for f in files:
+            full = os.path.join(root, f)
+            rel = os.path.join("Payload", "WoodruffRemote.app", os.path.relpath(full, app))
+            if os.path.islink(full):
+                info = zipfile.ZipInfo(rel)
+                info.external_attr = (0o120777 << 16)
+                z.writestr(info, os.readlink(full))
+            else:
+                z.write(full, rel)
+os.replace(out + ".new", out)
+PY
 echo "$BUILD" > build/BUILD
 echo "built Woodruff Remote $BUILD"
