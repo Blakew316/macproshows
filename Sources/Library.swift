@@ -151,10 +151,10 @@ final class Library {
     /// A show's episodes: its season folders' videos (or its own, as season 1), in order.
     func episodes(of show: Title, _ done: @escaping ([Episode]) -> Void) {
         if Check.on {
-            let eps = (1...2).flatMap { s in (1...6).map { e in
+            let eps = (1...2).flatMap { s in (1...6).map { (e: Int) -> Episode in
                 Episode(file: Drive.File(id: "\(show.id)-\(s)-\(e)", name: "S\(s)E\(e)", mimeType: "video/mp4", size: 0, created: "",
                                          thumbnail: nil, durationMs: 2_820_000),
-                        season: s, number: e, label: "E\(e) · Episode \(e)") } }
+                        season: s, number: e, label: "\(e). Episode \(e)") } }
             DispatchQueue.main.async { done(eps) }
             return
         }
@@ -181,9 +181,23 @@ final class Library {
     private static func episode(_ f: Drive.File, season: Int?) -> Episode {
         let code = Names.episodeCode(f.name)
         let s = code?.season ?? season ?? 1
-        let base = Names.parse(f.name, stripExtension: true).title
-        let label = code.map { "E\($0.episode) · \(base)" } ?? base
-        return Episode(file: f, season: s, number: code?.episode, label: label)
+        // The episode's own name, after its code ("Show.S01E02.Cat's.in.the.Bag.1080p.mkv" → "Cat's in the Bag").
+        var name = (f.name as NSString).deletingPathExtension
+        if let r = name.range(of: "[Ss]\\d{1,2}[ ._-]?[Ee]\\d{1,3}", options: .regularExpression) {
+            name = String(name[r.upperBound...])
+        }
+        name = name.replacingOccurrences(of: "[._]", with: " ", options: .regularExpression)
+        if let r = name.range(of: "\\b(2160p|1080p|720p|480p|4k|bluray|web-?dl|webrip|hdtv|x264|x265|hevc|h264|h265|hdr|10bit)\\b.*",
+                              options: [.regularExpression, .caseInsensitive]) {
+            name = String(name[..<r.lowerBound])
+        }
+        name = name.trimmingCharacters(in: CharacterSet(charactersIn: " -"))
+        let number = code?.episode
+        let label: String
+        if let n = number { label = name.isEmpty ? "Episode \(n)" : "\(n). \(name)" } else {
+            label = Names.parse(f.name, stripExtension: true).title
+        }
+        return Episode(file: f, season: s, number: number, label: label)
     }
 
     // MARK: Posters
