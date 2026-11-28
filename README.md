@@ -6,6 +6,9 @@ shared with the Woodruff apps.
 
 - Build on a Mac with Xcode: `./build.sh` makes `build/Shows.app` (Intel, macOS 10.13 and later). Copy it to the
   Mac Pro's Applications folder; the first time, right-click it and choose Open.
+- Keys: the Google client secret and the TMDB read token are built into the app from `~/Developer/macproshows-keys.txt`
+  on the Mac Studio (lines `google.secret=` and `tmdb.key=`), never kept here. Without them, the sign-in page asks for
+  the secret.
 - First run: type in the Google client secret of the "Shows" Desktop app client (Google Cloud Console, Credentials)
   and, optionally, a TMDB key for posters; then sign in to Google in the browser. Both are kept in that Mac's
   keychain, never in this repository.
