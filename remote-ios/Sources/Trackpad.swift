@@ -51,7 +51,7 @@ struct TrackpadView: View {
                 HStack(spacing: 14) {
                     RoundKey(symbol: "keyboard", label: "Keyboard", size: 56,
                              tint: hub.state.typing != nil ? Look.cyan.opacity(0.5) : nil) { keyboard.openByHand() }
-                    RoundKey(symbol: "escape", label: "Esc", size: 56) { hub.pointer(["op": "key", "key": "escape"]) }
+                    RoundKey(symbol: "escape", label: "Esc", text: "esc", size: 56) { hub.pointer(["op": "key", "key": "escape"]) }
                     RoundKey(symbol: "playpause.fill", label: "Play or Pause", size: 56) {
                         if hub.state.playing { hub.send(["op": "toggle"]) } else { hub.pointer(["op": "key", "key": "space"]) }
                     }

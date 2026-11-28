@@ -80,18 +80,21 @@ struct PressScale: ButtonStyle {
     }
 }
 
-/// A round glass key.
+/// A round glass key: a symbol, or a short word ([text], as "esc").
 struct RoundKey: View {
     var symbol: String
     var label: String
+    var text: String? = nil
     var size: CGFloat = 64
     var tint: Color? = nil
     var action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: size * 0.33, weight: .semibold))
+            Group {
+                if let text { Text(text).font(.system(size: size * 0.27, weight: .bold)) }
+                else { Image(systemName: symbol).font(.system(size: size * 0.33, weight: .semibold)) }
+            }
                 .foregroundStyle(.white)
                 .frame(width: size, height: size)
                 .contentShape(Circle())

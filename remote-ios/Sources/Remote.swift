@@ -7,35 +7,33 @@ struct RemoteView: View {
     @EnvironmentObject var keyboard: KeyboardModel
 
     var body: some View {
-        GeometryReader { g in
-            let pad = min(g.size.width - 72, 340)
-            let key: CGFloat = 62
-            VStack(spacing: 0) {
-                HStack {
-                    StatusChip()
-                    Spacer()
-                }
-                .padding(.horizontal, 20)
-                .padding(.top, 8)
-                NowPlayingPanel()
-                    .padding(.horizontal, 16)
-                    .padding(.top, 14)
-                Spacer(minLength: 16)
+        let key: CGFloat = 58
+        VStack(spacing: 14) {
+            HStack {
+                StatusChip()
+                Spacer()
+            }
+            .padding(.horizontal, 20)
+            NowPlayingPanel()
+                .padding(.horizontal, 16)
+            // The clickpad takes the room that's left, as large as it fits.
+            GeometryReader { g in
+                let pad = max(170, min(g.size.width - 96, g.size.height - 24, 330))
                 Clickpad(size: pad) { send($0) }
                     .overlay(alignment: .topLeading) {
-                        RoundKey(symbol: "arrow.up.left.and.arrow.down.right", label: "Full Screen", size: key * 0.8) { hub.send(["op": "fullscreen"]) }
-                            .offset(x: -18, y: -6)
+                        RoundKey(symbol: "arrow.up.left.and.arrow.down.right", label: "Full Screen", size: 46) { hub.send(["op": "fullscreen"]) }
+                            .offset(x: -22, y: -4)
                     }
                     .overlay(alignment: .topTrailing) {
-                        RoundKey(symbol: "xmark", label: "Close Film", size: key * 0.8) { hub.send(["op": "close"]) }
-                            .offset(x: 18, y: -6)
+                        RoundKey(symbol: "xmark", label: "Close Film", size: 46) { hub.send(["op": "close"]) }
+                            .offset(x: 22, y: -4)
                     }
-                Spacer(minLength: 20)
-                keys(key)
-                    .padding(.bottom, 18)
+                    .frame(width: g.size.width, height: g.size.height)
             }
-            .frame(width: g.size.width, height: g.size.height)
+            keys(key)
         }
+        .padding(.top, 6)
+        .padding(.bottom, 12)
         .background(Color.black)
     }
 
