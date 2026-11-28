@@ -259,8 +259,8 @@ final class PosterGrid: FlippedView {
 }
 
 /// The big picture at the top of a page, as the Apple TV draws it: most of the window, one title's backdrop with its
-/// name, story, Play and Details over it. A few titles take turns, one every twelve seconds, fading from one to the
-/// next.
+/// name, story, Play and Details over it. Five titles take turns, as Woodruff's banner does: one every twelve seconds,
+/// fading slowly from one to the next.
 final class Hero: FlippedView {
     /// How tall it is in a window [height] tall: most of it, as on a TV.
     static func height(for windowHeight: CGFloat) -> CGFloat { return max(440, (windowHeight * 0.74).rounded()) }
@@ -324,7 +324,7 @@ final class Hero: FlippedView {
         if animated {
             let fade = CATransition()
             fade.type = .fade
-            fade.duration = 1.0
+            fade.duration = 1.5
             layer?.add(fade, forKey: "turn")
         }
         name.stringValue = t.title

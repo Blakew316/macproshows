@@ -1,8 +1,17 @@
 import AppKit
 
-/// The one window: a bar across the top (Movies · TV Shows), and the page under it.
+/// Lets clicks through where it has nothing of its own (the floating bar over the page).
+final class PassThrough: FlippedView {
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let v = super.hitTest(point)
+        return v === self ? nil : v
+    }
+}
+
+/// The one window: the page, and floating over its top the Movies | TV Shows switch and the search box.
 final class MainWindow: NSWindowController, NSWindowDelegate {
-    private let bar = FlippedView()
+    private let bar = PassThrough()
+    private let search = NSSearchField()
     private let picker = FlippedView()
     private let scroll = NSScrollView()
     private let movies = NSButton(), shows = NSButton()
@@ -43,22 +52,29 @@ final class MainWindow: NSWindowController, NSWindowDelegate {
         scroll.scrollerStyle = .overlay
         content.addSubview(scroll)
 
-        bar.wantsLayer = true
-        bar.layer?.backgroundColor = Look.deep.withAlphaComponent(0.72).cgColor
+        // No bar: the switch and the search box float over the page.
         content.addSubview(bar)
-        // The app's emblem and "Watch", as the Woodruff app's bar has them.
-        let emblem = NSImageView(frame: NSRect(x: 84, y: 14, width: 32, height: 32))
-        emblem.image = Bundle.main.image(forResource: "emblem")
-        emblem.imageScaling = .scaleProportionallyUpOrDown
-        bar.addSubview(emblem)
-        let logo = Look.label("Watch", size: 20, weight: .bold)
-        logo.frame = NSRect(x: 124, y: 18, width: 90, height: 26)
-        bar.addSubview(logo)
+        let lift = NSShadow()
+        lift.shadowBlurRadius = 10
+        lift.shadowOffset = NSSize(width: 0, height: -2)
+        lift.shadowColor = NSColor(calibratedWhite: 0, alpha: 0.5)
         // Movies | TV Shows: one capsule, the chosen half filled.
         picker.wantsLayer = true
+        picker.shadow = lift
         picker.layer?.cornerRadius = 16
-        picker.layer?.backgroundColor = NSColor(calibratedWhite: 1, alpha: 0.12).cgColor
+        picker.layer?.backgroundColor = Look.deep.withAlphaComponent(0.55).cgColor
+        picker.layer?.borderWidth = 1
+        picker.layer?.borderColor = NSColor(calibratedWhite: 1, alpha: 0.14).cgColor
         bar.addSubview(picker)
+        search.placeholderString = "Search movies and shows"
+        search.font = NSFont.systemFont(ofSize: 14)
+        search.sendsSearchStringImmediately = false
+        search.sendsWholeSearchString = false
+        search.target = self
+        search.action = #selector(searched)
+        search.shadow = lift
+        bar.addSubview(search)
+        status.shadow = lift
         for (b, title, sel) in [(movies, "Movies", #selector(showMovies)), (shows, "TV Shows", #selector(showShows))] {
             b.title = title
             b.isBordered = false
@@ -77,7 +93,8 @@ final class MainWindow: NSWindowController, NSWindowDelegate {
 
         Library.shared.onChange = { [weak self] in
             guard let self = self, self.stack.isEmpty else { return }
-            self.openSection(self.kind, keepScroll: true)
+            if let s = self.page as? SearchPage { self.setPage(SearchPage(s.query, open: { [weak self] t in self?.open(t) }), showsBar: true) }
+            else { self.openSection(self.kind, keepScroll: true) }
         }
         start()
     }
@@ -99,8 +116,16 @@ final class MainWindow: NSWindowController, NSWindowDelegate {
         }
     }
 
-    @objc private func showMovies() { openSection("movie", keepScroll: false) }
-    @objc private func showShows() { openSection("show", keepScroll: false) }
+    @objc private func showMovies() { search.stringValue = ""; openSection("movie", keepScroll: false) }
+    @objc private func showShows() { search.stringValue = ""; openSection("show", keepScroll: false) }
+
+    /// Each letter typed shows what matches; an empty box goes back to the section.
+    @objc private func searched() {
+        let q = search.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        if q.isEmpty { openSection(kind, keepScroll: false); return }
+        stack = []
+        setPage(SearchPage(q, open: { [weak self] t in self?.open(t) }), showsBar: true)
+    }
 
     private func openSection(_ k: String, keepScroll: Bool) {
         kind = k
@@ -117,6 +142,7 @@ final class MainWindow: NSWindowController, NSWindowDelegate {
         if let t = (kind == "movie" ? Library.shared.movies : Library.shared.shows).first { open(t) }
     }
     func checkSection(_ kind: String) { openSection(kind, keepScroll: false) }
+    func checkSearch(_ q: String) { search.stringValue = q; searched() }
 
     private func open(_ t: Title) {
         if let p = page { stack.append(p) }
@@ -152,13 +178,13 @@ final class MainWindow: NSWindowController, NSWindowDelegate {
         p.needsLayout = true
         let barHeight: CGFloat = 60
         bar.frame = NSRect(x: 0, y: content.bounds.height - barHeight, width: content.bounds.width, height: barHeight)
-        scroll.contentInsets = NSEdgeInsets(top: bar.isHidden ? 0 : barHeight, left: 0, bottom: 0, right: 0)
+        scroll.contentInsets = NSEdgeInsets(top: 0, left: 0, bottom: 0, right: 0)
     }
 
     private func layoutBar() {
         let inDetail = !stack.isEmpty
         back.isHidden = !inDetail
-        back.frame = NSRect(x: 220, y: 16, width: 90, height: 28)
+        back.frame = NSRect(x: 84, y: 16, width: 90, height: 28)
         var x: CGFloat = 2
         for (b, k) in [(movies, "movie"), (shows, "show")] {
             let on = k == kind
@@ -173,8 +199,12 @@ final class MainWindow: NSWindowController, NSWindowDelegate {
             x += 120
         }
         picker.frame = NSRect(x: (bar.bounds.width - 244) / 2, y: 14, width: 244, height: 32)
-        status.frame = NSRect(x: bar.bounds.width - 460, y: 20, width: 440, height: 20)
-        status.alignment = .right
+        let searchWidth = min(260, max(160, (bar.bounds.width - 244) / 2 - 72))
+        search.frame = NSRect(x: bar.bounds.width - 24 - searchWidth, y: 16, width: searchWidth, height: 28)
+        // "Updating…": at the left, after Back when there is one.
+        let left: CGFloat = inDetail ? 184 : 84
+        status.frame = NSRect(x: left, y: 21, width: max(0, picker.frame.minX - left - 16), height: 20)
+        status.alignment = .left
     }
 
     func windowDidResize(_ notification: Notification) { relayout(); layoutBar() }

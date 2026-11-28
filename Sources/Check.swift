@@ -15,6 +15,7 @@ enum Check {
             ("2-film", { main.checkOpenFirst("movie") }),
             ("3-shows", { main.checkSection("show") }),
             ("4-show", { main.checkOpenFirst("show") }),
+            ("5-search", { main.checkSearch(String((Library.shared.movies.first?.title ?? "a").prefix(4))) }),
         ]
         var i = 0
         func next() {

@@ -39,7 +39,7 @@ final class BrowsePage: Page {
         let withPicture = all.filter { $0.backdrop != nil }
         let pool = withPicture.isEmpty ? all : withPicture
         if BrowsePage.featured[kind] == nil || BrowsePage.featured[kind]!.contains(where: { id in !pool.contains { $0.id == id } }) {
-            BrowsePage.featured[kind] = Array(pool.shuffled().prefix(6)).map { $0.id }
+            BrowsePage.featured[kind] = Array(pool.shuffled().prefix(5)).map { $0.id }
         }
         let picks = BrowsePage.featured[kind]!.compactMap { id in pool.first { $0.id == id } }
         if !picks.isEmpty {
@@ -270,5 +270,45 @@ final class EpisodeRow: FlippedView {
     override func mouseExited(with event: NSEvent) { layer?.backgroundColor = NSColor(calibratedWhite: 1, alpha: 0.05).cgColor }
     override func mouseUp(with event: NSEvent) {
         if bounds.contains(convert(event.locationInWindow, from: nil)) { onClick?() }
+    }
+}
+
+/// What the search box found: movies and shows whose name has the words typed, A–Z.
+final class SearchPage: Page {
+    let query: String
+    private let grid: PosterGrid?
+    private let none: NSTextField?
+
+    init(_ query: String, open: @escaping (Title) -> Void) {
+        self.query = query
+        let words = query.split(separator: " ").map(String.init)
+        let all = Library.shared.movies + Library.shared.shows
+        let found = all.filter { t in
+            words.allSatisfy { t.title.range(of: $0, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
+        }.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+        if found.isEmpty {
+            grid = nil
+            let n = Look.wrapping("Nothing called “\(query)”.", size: 18, color: Look.dim)
+            n.alignment = .center
+            none = n
+        } else {
+            grid = PosterGrid(title: "Results for “\(query)”", posters: found.map { t in
+                let p = PosterView(t, progress: nil)
+                p.onClick = open
+                return p
+            })
+            none = nil
+        }
+        super.init(frame: .zero)
+        if let g = grid { addSubview(g) }
+        if let n = none { addSubview(n) }
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func height(for width: CGFloat) -> CGFloat { return 90 + (grid?.height(for: width) ?? 80) }
+    override func layout() {
+        super.layout()
+        grid?.frame = NSRect(x: 0, y: 90, width: bounds.width, height: grid?.height(for: bounds.width) ?? 0)
+        none?.frame = NSRect(x: 48, y: 130, width: bounds.width - 96, height: 40)
     }
 }

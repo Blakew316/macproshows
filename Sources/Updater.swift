@@ -1,66 +1,138 @@
 import AppKit
 
-/// Keeps the app up to date by itself from the Mac Studio (relay/relay.py there serves the newest build at /app):
-/// looked at as the app opens and every six hours. A newer build is downloaded, unpacked, put in this app's place,
-/// and opened; never while a film is playing (then it waits for the next look).
+/// Keeps the app up to date by itself, looked at as the app opens and every ten minutes. Two places hold the newest
+/// build: the Mac Studio (relay/relay.py there serves it at /app) and iCloud Drive (the Mac Studio leaves
+/// "Woodruff Watch for Mac Pro.zip" there). The Mac Studio first; when it doesn't answer, iCloud Drive, which needs no
+/// home network. A newer build is unpacked, put in this app's place and opened; never while a film is playing (then
+/// it waits for the next look).
 enum Updater {
     static var current: Int { return Int(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "") ?? 0 }
     private static var timer: Timer?
+    private static var working = false
     static var busy: () -> Bool = { false }
+
+    static let cloudZip = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs/Woodruff Watch for Mac Pro.zip")
 
     static func start() {
         guard !Check.on else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { look() }
-        timer = Timer.scheduledTimer(withTimeInterval: 30 * 60, repeats: true) { _ in look() }
+        timer = Timer.scheduledTimer(withTimeInterval: 10 * 60, repeats: true) { _ in look() }
+    }
+
+    /// Where this app really is. Opened straight from a download, macOS runs it from a read-only copy elsewhere
+    /// ("App Translocation"): the update goes where the download is instead.
+    static var home: String {
+        let here = Bundle.main.bundlePath
+        guard here.contains("/AppTranslocation/"),
+              let sec = dlopen("/System/Library/Frameworks/Security.framework/Security", RTLD_NOW),
+              let sym = dlsym(sec, "SecTranslocateCreateOriginalPathForURL") else { return here }
+        typealias Original = @convention(c) (CFURL, UnsafeMutablePointer<Unmanaged<CFError>?>?) -> Unmanaged<CFURL>?
+        let original = unsafeBitCast(sym, to: Original.self)
+        guard let url = original(URL(fileURLWithPath: here) as CFURL, nil)?.takeRetainedValue() as URL? else { return here }
+        return url.path
     }
 
     static func look() {
-        // (Run from where the download was opened, macOS runs a copy elsewhere that can't be replaced.)
-        let here = Bundle.main.bundlePath
-        guard !here.contains("/AppTranslocation/"), FileManager.default.isWritableFile(atPath: (here as NSString).deletingLastPathComponent) else {
-            Log.note("can't update in place at \(here): move the app into Applications")
+        guard !working else { return }
+        let target = home
+        guard FileManager.default.isWritableFile(atPath: (target as NSString).deletingLastPathComponent) else {
+            Log.note("can't update in place at \(target): move the app into Applications")
             return
         }
+        working = true
         Studio.find { host in
-            guard let host = host else { return }
-            fetch("http://\(host):8790/app")
+            if let host = host {
+                fetch("http://\(host):8790/app") { done in if !done { fromCloud() } }
+            } else {
+                fromCloud()
+            }
         }
     }
 
-    private static func fetch(_ base: String) {
+    private static func finish() { DispatchQueue.main.async { working = false } }
+
+    /// From the Mac Studio; [then] says whether that settled it (false: try iCloud Drive).
+    private static func fetch(_ base: String, then: @escaping (Bool) -> Void) {
         URLSession.shared.dataTask(with: URL(string: base + "/version")!) { data, resp, _ in
             guard (resp as? HTTPURLResponse)?.statusCode == 200,
                   let j = data.flatMap({ try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }) ?? nil,
-                  let build = j["build"] as? Int else { Log.note("no version from \(base)"); return }
-            guard build > current else { return }
-            Log.note("build \(build) is ready; downloading")
+                  let build = j["build"] as? Int else { Log.note("no version from \(base)"); then(false); return }
+            guard build > current else { finish(); then(true); return }
+            Log.note("build \(build) is ready on the Mac Studio; downloading")
             URLSession.shared.downloadTask(with: URL(string: base + "/download")!) { file, resp, _ in
-                guard (resp as? HTTPURLResponse)?.statusCode == 200, let file = file else { Log.note("the download failed"); return }
-                let work = FileManager.default.temporaryDirectory.appendingPathComponent("woodruff-watch-update-\(build)")
-                try? FileManager.default.removeItem(at: work)
-                try? FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
-                let zip = work.appendingPathComponent("app.zip")
-                try? FileManager.default.moveItem(at: file, to: zip)
-                let unzip = Process()
-                unzip.launchPath = "/usr/bin/ditto"
-                unzip.arguments = ["-x", "-k", zip.path, work.path]
-                unzip.launch()
-                unzip.waitUntilExit()
-                guard unzip.terminationStatus == 0,
-                      let app = (try? FileManager.default.contentsOfDirectory(atPath: work.path))?.first(where: { $0.hasSuffix(".app") }) else { Log.note("couldn't unpack the download"); return }
-                DispatchQueue.main.async { install(work.appendingPathComponent(app).path, build: build) }
+                guard (resp as? HTTPURLResponse)?.statusCode == 200, let file = file else { Log.note("the download failed"); then(false); return }
+                let ok = unpack(file, move: true, expect: build)
+                then(ok)
             }.resume()
         }.resume()
     }
 
+    /// From iCloud Drive: read only when the zip there changed since the last look.
+    private static func fromCloud() {
+        DispatchQueue.global().async {
+            let fm = FileManager.default
+            let zip = cloudZip
+            guard fm.fileExists(atPath: zip.path) else {
+                // Kept only in iCloud for now (a placeholder): asked for, and looked at again in a few minutes.
+                let placeholder = zip.deletingLastPathComponent().appendingPathComponent("." + zip.lastPathComponent + ".icloud")
+                if fm.fileExists(atPath: placeholder.path) {
+                    try? fm.startDownloadingUbiquitousItem(at: zip)
+                    Log.note("asked iCloud Drive for the newest build")
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 180) { look() }
+                } else {
+                    Log.note("no build in iCloud Drive (is iCloud Drive on, with the family's Apple ID?)")
+                }
+                finish()
+                return
+            }
+            let a = try? fm.attributesOfItem(atPath: zip.path)
+            let stamp = "\((a?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0)-\((a?[.size] as? NSNumber)?.int64Value ?? 0)"
+            guard stamp != UserDefaults.standard.string(forKey: "cloudStamp.\(current)") else { finish(); return }
+            if !unpack(zip, move: false, expect: nil) {
+                UserDefaults.standard.set(stamp, forKey: "cloudStamp.\(current)")
+                finish()
+            }
+        }
+    }
+
+    /// Unpacks [zip] and installs it when it's newer than this build (or than [expect]). True when it installs.
+    private static func unpack(_ zip: URL, move: Bool, expect: Int?) -> Bool {
+        let fm = FileManager.default
+        let work = fm.temporaryDirectory.appendingPathComponent("woodruff-watch-update")
+        try? fm.removeItem(at: work)
+        try? fm.createDirectory(at: work, withIntermediateDirectories: true)
+        let copy = work.appendingPathComponent("app.zip")
+        do { if move { try fm.moveItem(at: zip, to: copy) } else { try fm.copyItem(at: zip, to: copy) } }
+        catch { Log.note("couldn't read the update: \(error.localizedDescription)"); return false }
+        let unzip = Process()
+        unzip.launchPath = "/usr/bin/ditto"
+        unzip.arguments = ["-x", "-k", copy.path, work.path]
+        unzip.launch()
+        unzip.waitUntilExit()
+        guard unzip.terminationStatus == 0,
+              let name = (try? fm.contentsOfDirectory(atPath: work.path))?.first(where: { $0.hasSuffix(".app") }) else {
+            Log.note("couldn't unpack the update"); return false
+        }
+        let app = work.appendingPathComponent(name)
+        let info = NSDictionary(contentsOf: app.appendingPathComponent("Contents/Info.plist"))
+        let build = Int(info?["CFBundleVersion"] as? String ?? "") ?? 0
+        guard build > current else { return false }
+        DispatchQueue.main.async { install(app.path, build: build) }
+        return true
+    }
+
     /// Puts [newApp] in this app's place once this one has quit, and opens it.
     private static func install(_ newApp: String, build: Int) {
-        guard !busy() else { Log.note("a film is playing; updating at the next look"); return }
+        working = false
+        guard !busy() else { Log.note("a film is playing; updating to \(build) at the next look"); return }
         Log.note("installing build \(build) and opening it again")
-        let here = Bundle.main.bundlePath
+        let target = home
         let pid = ProcessInfo.processInfo.processIdentifier
         func q(_ s: String) -> String { return "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
-        let script = "while kill -0 \(pid) 2>/dev/null; do sleep 0.3; done; rm -rf \(q(here)) && mv \(q(newApp)) \(q(here)) && open \(q(here))"
+        // (Without the download mark, macOS opens it where it is from now on, so it can update itself again.)
+        let script = "while kill -0 \(pid) 2>/dev/null; do sleep 0.3; done; rm -rf \(q(target)) && mv \(q(newApp)) \(q(target)) && "
+            + "xattr -dr com.apple.quarantine \(q(target)); open \(q(target))"
         let p = Process()
         p.launchPath = "/bin/sh"
         p.arguments = ["-c", "nohup sh -c \(q(script)) >/dev/null 2>&1 &"]
