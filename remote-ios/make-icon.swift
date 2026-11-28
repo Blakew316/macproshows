@@ -1,6 +1,6 @@
-// The Remote's iPhone icon: Woodruff's emblem turned hot rod red, so it isn't mistaken for Woodruff's own. Made on the
-// Mac Studio by build.sh from the Mac app's icon: cropped to the icon's square (iOS rounds the corners itself), the hue
-// turned, on a solid dark ground (no see-through corners).
+// The Remote's iPhone icon: Woodruff's emblem in deep, dark red, so it isn't mistaken for Woodruff's own. Made on the
+// Mac Studio by build.sh from the Mac app's icon: cropped to the icon's square (iOS rounds the corners itself), its
+// light mapped from near black to deep crimson (no pink or white left in its glow).
 // xcrun swift make-icon.swift <in.png> <out.png>
 import AppKit
 import CoreImage
@@ -12,11 +12,10 @@ let size = input.extent.width
 let body = size * 824 / 1024
 let crop = input.cropped(to: CGRect(x: (size - body) / 2, y: (size - body) / 2, width: body, height: body))
     .transformed(by: CGAffineTransform(translationX: -(size - body) / 2, y: -(size - body) / 2))
-let red = crop.applyingFilter("CIHueAdjust", parameters: [kCIInputAngleKey: 2.42])
-    .applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 1.6, kCIInputBrightnessKey: 0.0, kCIInputContrastKey: 1.08])
-let ground = CIImage(color: CIColor(red: 0.09, green: 0.015, blue: 0.02)).cropped(to: red.extent)
+let red = crop.applyingFilter("CIGammaAdjust", parameters: ["inputPower": 1.25])
+    .applyingFilter("CIFalseColor", parameters: ["inputColor0": CIColor(red: 0.035, green: 0.0, blue: 0.008),
+                                                "inputColor1": CIColor(red: 0.78, green: 0.03, blue: 0.06)])
+let ground = CIImage(color: CIColor(red: 0.035, green: 0.0, blue: 0.008)).cropped(to: red.extent)
 let out = red.composited(over: ground).transformed(by: CGAffineTransform(scaleX: 1024 / body, y: 1024 / body))
-let ctx = CIContext()
-guard let cg = ctx.createCGImage(out, from: CGRect(x: 0, y: 0, width: 1024, height: 1024)) else { exit(1) }
-let rep = NSBitmapImageRep(cgImage: cg)
-try! rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: args[2]))
+guard let cg = CIContext().createCGImage(out, from: CGRect(x: 0, y: 0, width: 1024, height: 1024)) else { exit(1) }
+try! NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: args[2]))
