@@ -1,0 +1,260 @@
+import Foundation
+
+/// One film or show in the library.
+struct Title: Codable {
+    var id: String          // its Drive file (a loose film) or folder
+    var kind: String        // "movie" or "show"
+    var name: String        // as named in Drive
+    var title: String
+    var year: Int?
+    var file: String?       // a film's video
+    var added: String       // createdTime, for "Recently added"
+    var thumb: String?      // Drive's own picture of the video, when there's nothing better
+    var poster: String?     // TMDB
+    var backdrop: String?
+    var overview: String?
+    var looked: Bool?       // TMDB has been asked
+}
+
+/// An episode of a show.
+struct Episode {
+    var file: Drive.File
+    var season: Int
+    var number: Int?
+    var label: String
+}
+
+/// The family's Movies and TV Shows folders in Google Drive, kept on this Mac so the window opens with them at once.
+final class Library {
+    static let shared = Library()
+
+    private(set) var movies: [Title] = []
+    private(set) var shows: [Title] = []
+    private(set) var updated: Date?
+    var onChange: (() -> Void)?
+
+    private let file: URL = {
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Shows", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("library.json")
+    }()
+
+    private struct Saved: Codable { var movies: [Title]; var shows: [Title]; var updated: Date? }
+
+    init() {
+        if let d = try? Data(contentsOf: file), let s = try? JSONDecoder().decode(Saved.self, from: d) {
+            movies = s.movies; shows = s.shows; updated = s.updated
+        }
+    }
+
+    func title(_ id: String) -> Title? {
+        return movies.first { $0.id == id } ?? shows.first { $0.id == id }
+    }
+
+    private func store() {
+        if let d = try? JSONEncoder().encode(Saved(movies: movies, shows: shows, updated: updated)) { try? d.write(to: file) }
+    }
+
+    private(set) var busy = false
+
+    /// Reads both folders again; [done] with nil, or why it couldn't.
+    func refresh(_ done: @escaping (String?) -> Void) {
+        guard !busy else { done(nil); return }
+        busy = true
+        Drive.findFolder(["Movies", "Movie", "Films"]) { moviesID in
+            Drive.findFolder(["TV Shows", "TV shows", "TV", "Shows", "Series"]) { showsID in
+                guard moviesID != nil || showsID != nil else {
+                    self.busy = false
+                    done("No “Movies” or “TV Shows” folder in this Google Drive. Sign in with the account the TVs use.")
+                    return
+                }
+                self.readMovies(moviesID) { movies, e1 in
+                    self.readShows(showsID) { shows, e2 in
+                        self.busy = false
+                        if let e = e1 ?? e2 { done(e); return }
+                        let old = Dictionary((self.movies + self.shows).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+                        func keep(_ t: Title) -> Title {
+                            guard let o = old[t.id], o.name == t.name else { return t }
+                            var n = t
+                            n.poster = o.poster; n.backdrop = o.backdrop; n.overview = o.overview; n.looked = o.looked
+                            n.year = t.year ?? o.year
+                            return n
+                        }
+                        self.movies = movies.map(keep).sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+                        self.shows = shows.map(keep).sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+                        self.updated = Date()
+                        self.store()
+                        self.onChange?()
+                        done(nil)
+                        self.fillFromTMDB()
+                    }
+                }
+            }
+        }
+    }
+
+    /// Each loose video a film; each folder a film (its biggest video).
+    private func readMovies(_ folder: String?, _ done: @escaping ([Title], String?) -> Void) {
+        guard let folder = folder else { done([], nil); return }
+        Drive.children(folder) { r in
+            guard case .success(let list) = r else { done([], "Couldn't read the Movies folder."); return }
+            var out: [Title] = []
+            for f in list where f.isVideo {
+                let n = Names.parse(f.name, stripExtension: true)
+                out.append(Title(id: f.id, kind: "movie", name: f.name, title: n.title, year: n.year, file: f.id,
+                                 added: f.created, thumb: f.thumbnail, poster: nil, backdrop: nil, overview: nil, looked: nil))
+            }
+            let folders = list.filter { $0.isFolder }
+            var left = folders.count
+            guard left > 0 else { done(out, nil); return }
+            for f in folders {
+                Drive.children(f.id) { r in
+                    if case .success(let inside) = r, let v = inside.filter({ $0.isVideo }).max(by: { $0.size < $1.size }) {
+                        let n = Names.parse(f.name, stripExtension: false)
+                        out.append(Title(id: f.id, kind: "movie", name: f.name, title: n.title, year: n.year, file: v.id,
+                                         added: f.created, thumb: v.thumbnail, poster: nil, backdrop: nil, overview: nil, looked: nil))
+                    }
+                    left -= 1
+                    if left == 0 { done(out, nil) }
+                }
+            }
+        }
+    }
+
+    private func readShows(_ folder: String?, _ done: @escaping ([Title], String?) -> Void) {
+        guard let folder = folder else { done([], nil); return }
+        Drive.children(folder) { r in
+            guard case .success(let list) = r else { done([], "Couldn't read the TV Shows folder."); return }
+            let out = list.filter { $0.isFolder }.map { f -> Title in
+                let n = Names.parse(f.name, stripExtension: false)
+                return Title(id: f.id, kind: "show", name: f.name, title: n.title, year: n.year, file: nil,
+                             added: f.created, thumb: nil, poster: nil, backdrop: nil, overview: nil, looked: nil)
+            }
+            done(out, nil)
+        }
+    }
+
+    /// A show's episodes: its season folders' videos (or its own, as season 1), in order.
+    func episodes(of show: Title, _ done: @escaping ([Episode]) -> Void) {
+        Drive.children(show.id) { r in
+            guard case .success(let top) = r else { done([]); return }
+            var out: [Episode] = top.filter { $0.isVideo }.map { Self.episode($0, season: nil) }
+            let seasons = top.filter { $0.isFolder }
+            var left = seasons.count
+            func finish() {
+                done(out.sorted { ($0.season, $0.number ?? 999, $0.file.name) < ($1.season, $1.number ?? 999, $1.file.name) })
+            }
+            guard left > 0 else { finish(); return }
+            for s in seasons {
+                let number = Names.seasonNumber(s.name)
+                Drive.children(s.id) { r in
+                    if case .success(let inside) = r { out += inside.filter { $0.isVideo }.map { Self.episode($0, season: number) } }
+                    left -= 1
+                    if left == 0 { finish() }
+                }
+            }
+        }
+    }
+
+    private static func episode(_ f: Drive.File, season: Int?) -> Episode {
+        let code = Names.episodeCode(f.name)
+        let s = code?.season ?? season ?? 1
+        let base = Names.parse(f.name, stripExtension: true).title
+        let label = code.map { "E\($0.episode) · \(base)" } ?? base
+        return Episode(file: f, season: s, number: code?.episode, label: label)
+    }
+
+    // MARK: Posters
+
+    /// Posters and stories from TMDB, a few at a time, for titles not yet looked up (when there's a TMDB key).
+    private func fillFromTMDB() {
+        guard TMDB.key != nil else { return }
+        let todo = (movies + shows).filter { $0.looked != true }.map { $0.id }
+        var i = 0
+        func next() {
+            guard i < todo.count else { store(); onChange?(); return }
+            let id = todo[i]; i += 1
+            guard let t = title(id) else { next(); return }
+            TMDB.lookUp(t) { found in
+                self.update(id) { e in
+                    e.looked = true
+                    if let f = found { e.poster = f.poster; e.backdrop = f.backdrop; e.overview = f.overview; e.year = e.year ?? f.year }
+                }
+                if i % 10 == 0 { self.store(); self.onChange?() }
+                next()
+            }
+        }
+        next()
+    }
+
+    private func update(_ id: String, _ change: (inout Title) -> Void) {
+        if let i = movies.firstIndex(where: { $0.id == id }) { change(&movies[i]) }
+        if let i = shows.firstIndex(where: { $0.id == id }) { change(&shows[i]) }
+    }
+}
+
+/// Reading a title and year out of a file or folder name ("The.Matrix.1999.1080p.BluRay.mkv" → "The Matrix", 1999).
+enum Names {
+    static func parse(_ raw: String, stripExtension: Bool) -> (title: String, year: Int?) {
+        var s = stripExtension ? (raw as NSString).deletingPathExtension : raw
+        s = s.replacingOccurrences(of: "[._]", with: " ", options: .regularExpression)
+        var year: Int?
+        if let r = s.range(of: "[\\(\\[]?(19|20)\\d{2}[\\)\\]]?", options: .regularExpression) {
+            let digits = s[r].filter { $0.isNumber }
+            year = Int(digits)
+            if r.lowerBound > s.startIndex { s = String(s[..<r.lowerBound]) }
+        }
+        if let r = s.range(of: "\\b(2160p|1080p|720p|480p|4k|uhd|bluray|blu-ray|brrip|bdrip|web-?dl|webrip|hdtv|dvdrip|remux|x264|x265|hevc|h264|h265|hdr|10bit)\\b",
+                           options: [.regularExpression, .caseInsensitive]), r.lowerBound > s.startIndex {
+            s = String(s[..<r.lowerBound])
+        }
+        if let r = s.range(of: "\\bS\\d{1,2}E\\d{1,3}\\b.*", options: [.regularExpression, .caseInsensitive]), r.lowerBound > s.startIndex {
+            s = String(s[..<r.lowerBound])
+        }
+        s = s.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression).trimmingCharacters(in: CharacterSet(charactersIn: " -"))
+        return (s.isEmpty ? raw : s, year)
+    }
+
+    static func seasonNumber(_ name: String) -> Int {
+        if let r = name.range(of: "\\d+", options: .regularExpression) { return Int(name[r]) ?? 1 }
+        return name.lowercased().contains("special") ? 0 : 1
+    }
+
+    static func episodeCode(_ name: String) -> (season: Int, episode: Int)? {
+        guard let r = name.range(of: "[Ss](\\d{1,2})[ ._-]?[Ee](\\d{1,3})", options: .regularExpression) else { return nil }
+        let nums = name[r].split(whereSeparator: { !$0.isNumber }).compactMap { Int($0) }
+        return nums.count >= 2 ? (nums[0], nums[1]) : nil
+    }
+}
+
+/// Where each video was left off, kept on this Mac.
+enum Progress {
+    struct Spot: Codable { var pos: Double; var dur: Double; var at: Date; var titleID: String; var label: String }
+
+    private static let key = "progress"
+    private static var all: [String: Spot] = {
+        guard let d = UserDefaults.standard.data(forKey: key), let s = try? JSONDecoder().decode([String: Spot].self, from: d) else { return [:] }
+        return s
+    }()
+
+    static func spot(_ file: String) -> Spot? { return all[file] }
+
+    static func save(_ file: String, pos: Double, dur: Double, titleID: String, label: String) {
+        guard pos.isFinite, dur.isFinite, dur > 0 else { return }
+        if pos > dur * 0.95 || dur - pos < 60 { all[file] = nil } else if pos > 30 {
+            all[file] = Spot(pos: pos, dur: dur, at: Date(), titleID: titleID, label: label)
+        } else { return }
+        if let d = try? JSONEncoder().encode(all) { UserDefaults.standard.set(d, forKey: key) }
+    }
+
+    /// Videos started and not finished, newest first.
+    static func continueWatching() -> [(file: String, spot: Spot)] {
+        return all.map { ($0.key, $0.value) }.sorted { $0.1.at > $1.1.at }
+    }
+
+    static func forget(_ file: String) {
+        all[file] = nil
+        if let d = try? JSONEncoder().encode(all) { UserDefaults.standard.set(d, forKey: key) }
+    }
+}

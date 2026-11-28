@@ -1,0 +1,48 @@
+import AppKit
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    private var main: MainWindow?
+
+    func applicationDidFinishLaunching(_ n: Notification) {
+        buildMenu()
+        let m = MainWindow()
+        main = m
+        m.showWindow(nil)
+        m.window?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { return true }
+
+    @objc private func refresh() { main?.refresh() }
+    @objc private func signOut() {
+        Google.signOut()
+        main?.start()
+    }
+
+    private func buildMenu() {
+        let bar = NSMenu()
+        let appItem = NSMenuItem()
+        bar.addItem(appItem)
+        let app = NSMenu()
+        app.addItem(withTitle: "Refresh Library", action: #selector(refresh), keyEquivalent: "r").target = self
+        app.addItem(withTitle: "Sign Out of Google", action: #selector(signOut), keyEquivalent: "").target = self
+        app.addItem(.separator())
+        app.addItem(withTitle: "Hide Shows", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        app.addItem(withTitle: "Quit Shows", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appItem.submenu = app
+        let viewItem = NSMenuItem()
+        bar.addItem(viewItem)
+        let view = NSMenu(title: "View")
+        view.addItem(withTitle: "Enter Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f").keyEquivalentModifierMask = [.command, .control]
+        view.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        viewItem.submenu = view
+        NSApp.mainMenu = bar
+    }
+}
+
+let app = NSApplication.shared
+let delegate = AppDelegate()
+app.delegate = delegate
+app.setActivationPolicy(.regular)
+app.run()
