@@ -27,6 +27,8 @@ enum Remote {
         running = true
         wait()
         Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in sendState(force: false) }
+        // The library again now and then, in case the meeting point lost it.
+        Timer.scheduledTimer(withTimeInterval: 15 * 60, repeats: true) { _ in libraryChanged() }
         libraryChanged()
     }
 
@@ -143,6 +145,7 @@ enum Remote {
             if volumeCache.0 == nil, let p = p { p.filmVolume = Int(num("to")) } else { Volume.set(Int(num("to"))) }
             sendState(force: true)
         case "mute": Volume.toggleMute(); sendState(force: true)
+        case "sendLibrary": libraryChanged()
         case "setText":
             Typing.set(c["text"] as? String ?? "")
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { sendState(force: true) }

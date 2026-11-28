@@ -42,10 +42,31 @@ ONLINE = 40  # the Mac Pro counts as there when it asked within this many second
 IPA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "remote-ios", "build", "WoodruffRemote.ipa")
 IPA_BUILD = os.path.join(os.path.dirname(IPA), "BUILD")
 
+# The Mac Pro's library, kept on disk so a restart of this doesn't empty the phone's Watch page.
+SAVED = os.path.expanduser("~/Library/Application Support/macproshows-remote/library.json")
+
 cond = threading.Condition()
 queue = []          # commands waiting for the Mac Pro
 replies = {}        # reply id -> answer
-state = {"value": {}, "library": {"movies": [], "shows": []}, "seen": 0.0}
+state = {"value": {}, "library": {"movies": [], "shows": []}, "seen": 0.0, "asked": 0.0}
+
+
+def load_library():
+    try:
+        with open(SAVED) as f:
+            state["library"] = json.load(f)
+    except (OSError, ValueError):
+        pass
+
+
+def save_library(lib):
+    try:
+        os.makedirs(os.path.dirname(SAVED), exist_ok=True)
+        with open(SAVED + ".new", "w") as f:
+            json.dump(lib, f)
+        os.replace(SAVED + ".new", SAVED)
+    except OSError as e:
+        log("couldn't keep the library: %s" % e)
 
 
 def log(words):
@@ -185,7 +206,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.answer(200, {"online": online, "state": state["value"]})
         if path == "/phone/library":
             with cond:
-                return self.answer(200, state["library"])
+                lib = state["library"]
+                # None here yet: the Mac Pro is asked for it (once a minute at most).
+                if not lib.get("movies") and not lib.get("shows") and time.time() - state["asked"] > 60:
+                    state["asked"] = time.time()
+                    queue.append({"op": "sendLibrary"})
+                    cond.notify_all()
+                return self.answer(200, lib)
         self.answer(404, {})
 
     def do_POST(self):
@@ -201,6 +228,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == "/mac/library":
             with cond:
                 state["library"] = b
+            save_library(b)
             log("library: %d movies, %d shows" % (len(b.get("movies", [])), len(b.get("shows", []))))
             return self.answer(200, {"ok": True})
         if path == "/mac/reply":
@@ -237,5 +265,6 @@ class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
 
 
 if __name__ == "__main__":
+    load_library()
     log("listening on 127.0.0.1:%d" % PORT)
     Server(("127.0.0.1", PORT), Handler).serve_forever()
