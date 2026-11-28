@@ -10,21 +10,32 @@ enum Updater {
 
     static func start() {
         guard !Check.on else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { look() }
-        timer = Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { _ in look() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { look() }
+        timer = Timer.scheduledTimer(withTimeInterval: 30 * 60, repeats: true) { _ in look() }
     }
 
     static func look() {
-        let base = "http://\(PlayerWindow.studio):8790/app"
         // (Run from where the download was opened, macOS runs a copy elsewhere that can't be replaced.)
         let here = Bundle.main.bundlePath
-        guard !here.contains("/AppTranslocation/"), FileManager.default.isWritableFile(atPath: (here as NSString).deletingLastPathComponent) else { return }
+        guard !here.contains("/AppTranslocation/"), FileManager.default.isWritableFile(atPath: (here as NSString).deletingLastPathComponent) else {
+            Log.note("can't update in place at \(here): move the app into Applications")
+            return
+        }
+        Studio.find { host in
+            guard let host = host else { return }
+            fetch("http://\(host):8790/app")
+        }
+    }
+
+    private static func fetch(_ base: String) {
         URLSession.shared.dataTask(with: URL(string: base + "/version")!) { data, resp, _ in
             guard (resp as? HTTPURLResponse)?.statusCode == 200,
                   let j = data.flatMap({ try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }) ?? nil,
-                  let build = j["build"] as? Int, build > current else { return }
+                  let build = j["build"] as? Int else { Log.note("no version from \(base)"); return }
+            guard build > current else { return }
+            Log.note("build \(build) is ready; downloading")
             URLSession.shared.downloadTask(with: URL(string: base + "/download")!) { file, resp, _ in
-                guard (resp as? HTTPURLResponse)?.statusCode == 200, let file = file else { return }
+                guard (resp as? HTTPURLResponse)?.statusCode == 200, let file = file else { Log.note("the download failed"); return }
                 let work = FileManager.default.temporaryDirectory.appendingPathComponent("woodruff-watch-update-\(build)")
                 try? FileManager.default.removeItem(at: work)
                 try? FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
@@ -36,7 +47,7 @@ enum Updater {
                 unzip.launch()
                 unzip.waitUntilExit()
                 guard unzip.terminationStatus == 0,
-                      let app = (try? FileManager.default.contentsOfDirectory(atPath: work.path))?.first(where: { $0.hasSuffix(".app") }) else { return }
+                      let app = (try? FileManager.default.contentsOfDirectory(atPath: work.path))?.first(where: { $0.hasSuffix(".app") }) else { Log.note("couldn't unpack the download"); return }
                 DispatchQueue.main.async { install(work.appendingPathComponent(app).path, build: build) }
             }.resume()
         }.resume()
@@ -44,7 +55,8 @@ enum Updater {
 
     /// Puts [newApp] in this app's place once this one has quit, and opens it.
     private static func install(_ newApp: String, build: Int) {
-        guard !busy() else { return }   // a film is playing: the next look does it
+        guard !busy() else { Log.note("a film is playing; updating at the next look"); return }
+        Log.note("installing build \(build) and opening it again")
         let here = Bundle.main.bundlePath
         let pid = ProcessInfo.processInfo.processIdentifier
         func q(_ s: String) -> String { return "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }

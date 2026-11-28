@@ -70,7 +70,18 @@ final class PlayerWindow: NSWindowController, NSWindowDelegate {
 
     /// A film above 1080p: the Mac Studio fetches it, converts it to 1080p with its video engine, and hands it on.
     private func openViaStudio(at seconds: Double, token: String) {
-        let base = "http://\(Self.studio):8790"
+        Studio.find { [weak self] host in
+            guard let self = self else { return }
+            guard let host = host else {
+                self.fail("This film is bigger than 1080p, too much for this Mac to play itself, and the Mac Studio, which converts it, didn't answer. Make sure it's on, then try again.")
+                return
+            }
+            self.openViaStudio(at: seconds, token: token, host: host)
+        }
+    }
+
+    private func openViaStudio(at seconds: Double, token: String, host: String) {
+        let base = "http://\(host):8790"
         var r = URLRequest(url: URL(string: "\(base)/start?id=\(file)&from=\(Int(seconds))")!)
         r.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         r.timeoutInterval = 75

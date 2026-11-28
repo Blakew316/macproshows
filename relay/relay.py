@@ -152,6 +152,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if u.path == "/ping":
             return self.answer(200, json.dumps({"ok": True}))
         if u.path in ("/app/version", "/app/download"):
+            log("%s asked for %s" % (self.client_address[0], u.path))
             name = "version.json" if u.path.endswith("version") else "app.zip"
             path = os.path.join(RELEASE, name)
             if not os.path.exists(path):

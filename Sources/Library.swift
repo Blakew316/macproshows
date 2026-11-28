@@ -224,26 +224,39 @@ final class Library {
 
     // MARK: Posters
 
-    /// Posters and stories from TMDB, a few at a time, for titles not yet looked up (when there's a TMDB key).
+    /// Posters and stories from TMDB, four at a time, for titles not yet looked up (when there's a TMDB key). The
+    /// page is drawn again once, when they're all in (drawn again every few, the old Mac spent its time redrawing
+    /// hundreds of posters, and the banner changed each time).
     private func fillFromTMDB() {
-        guard TMDB.key != nil else { return }
+        guard TMDB.key != nil, !filling else { return }
         let todo = (movies + shows).filter { $0.looked != true }.map { $0.id }
-        var i = 0
+        guard !todo.isEmpty else { return }
+        filling = true
+        var i = 0, running = 0
         func next() {
-            guard i < todo.count else { store(); onChange?(); return }
-            let id = todo[i]; i += 1
-            guard let t = title(id) else { next(); return }
-            TMDB.lookUp(t) { found in
-                self.update(id) { e in
-                    e.looked = true
-                    if let f = found { e.poster = f.poster; e.backdrop = f.backdrop; e.overview = f.overview; e.year = e.year ?? f.year }
+            while running < 4 && i < todo.count {
+                let id = todo[i]; i += 1
+                guard let t = title(id) else { continue }
+                running += 1
+                TMDB.lookUp(t) { found in
+                    self.update(id) { e in
+                        e.looked = true
+                        if let f = found { e.poster = f.poster; e.backdrop = f.backdrop; e.overview = f.overview; e.year = e.year ?? f.year }
+                    }
+                    running -= 1
+                    if i >= todo.count && running == 0 {
+                        self.filling = false
+                        self.store()
+                        self.onChange?()
+                    } else {
+                        next()
+                    }
                 }
-                if i % 10 == 0 { self.store(); self.onChange?() }
-                next()
             }
         }
         next()
     }
+    private var filling = false
 
     private func update(_ id: String, _ change: (inout Title) -> Void) {
         if let i = movies.firstIndex(where: { $0.id == id }) { change(&movies[i]) }

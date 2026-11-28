@@ -2,12 +2,17 @@ import AppKit
 
 /// A page in the window's scrolling area that lays itself out to the window's width.
 class Page: FlippedView {
+    /// The window's visible height, for parts sized to it (the banner).
+    static var viewport: CGFloat = 800
     /// How tall the page is at [width].
     func height(for width: CGFloat) -> CGFloat { return 0 }
 }
 
 /// The Movies page or the TV Shows page: a featured title, then Continue Watching, Recently Added, and everything A–Z.
 final class BrowsePage: Page {
+    /// The banner's titles for each section, kept while the app runs, and where it had got to.
+    static var featured: [String: [String]] = [:]
+    static var heroAt: [String: Int] = [:]
     private var parts: [(NSView, (CGFloat) -> CGFloat)] = []
 
     init(kind: String, open: @escaping (Title) -> Void, play: @escaping (Title) -> Void) {
@@ -29,11 +34,17 @@ final class BrowsePage: Page {
             addSubview(empty)
             return
         }
-        // Featured: a title with a big picture, changing each time the page opens.
+        // Featured: a few titles with a big picture, taking turns; the same ones while the app is open (a page built
+        // again, as the posters come in, kept its banner where it was).
         let withPicture = all.filter { $0.backdrop != nil }
-        if let hero = (withPicture.isEmpty ? all : withPicture).randomElement() {
-            let h = Hero(hero, onPlay: { play(hero) }, onInfo: { open(hero) })
-            parts.append((h, { _ in Hero.height }))
+        let pool = withPicture.isEmpty ? all : withPicture
+        if BrowsePage.featured[kind] == nil || BrowsePage.featured[kind]!.contains(where: { id in !pool.contains { $0.id == id } }) {
+            BrowsePage.featured[kind] = Array(pool.shuffled().prefix(6)).map { $0.id }
+        }
+        let picks = BrowsePage.featured[kind]!.compactMap { id in pool.first { $0.id == id } }
+        if !picks.isEmpty {
+            let h = Hero(picks, start: BrowsePage.heroAt[kind] ?? 0, onPlay: { play($0) }, onInfo: { open($0) })
+            parts.append((h, { _ in Hero.height(for: Page.viewport) }))
             addSubview(h)
         }
         // Continue Watching: this kind's titles started here and not finished.

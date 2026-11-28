@@ -258,53 +258,96 @@ final class PosterGrid: FlippedView {
     }
 }
 
-/// The big picture at the top of a page: one title's backdrop, its name and story, Play and More Info.
+/// The big picture at the top of a page, as the Apple TV draws it: most of the window, one title's backdrop with its
+/// name, story, Play and Details over it. A few titles take turns, one every twelve seconds, fading from one to the
+/// next.
 final class Hero: FlippedView {
-    static let height: CGFloat = 440
+    /// How tall it is in a window [height] tall: most of it, as on a TV.
+    static func height(for windowHeight: CGFloat) -> CGFloat { return max(440, (windowHeight * 0.74).rounded()) }
 
     private let picture = FillImage(frame: .zero)
     private let shade = NSView()
-    private let foot = NSView()
     private let name: NSTextField
     private let story: NSTextField
     private let play = PageButton("▶  Play", main: true)
     private let info = PageButton("Details", main: false)
+    private let titles: [Title]
+    private var index = 0
+    private var turn: Timer?
+    private let onPlay: (Title) -> Void, onInfo: (Title) -> Void
 
-    init(_ t: Title, onPlay: @escaping () -> Void, onInfo: @escaping () -> Void) {
-        name = Look.label(t.title, size: 44, weight: .heavy)
-        story = Look.wrapping(t.overview ?? "", size: 15, color: NSColor(calibratedWhite: 0.85, alpha: 1))
+    init(_ titles: [Title], start: Int, onPlay: @escaping (Title) -> Void, onInfo: @escaping (Title) -> Void) {
+        self.titles = titles
+        self.onPlay = onPlay
+        self.onInfo = onInfo
+        index = titles.isEmpty ? 0 : start % titles.count
+        name = Look.label("", size: 46, weight: .heavy)
+        story = Look.wrapping("", size: 15, color: NSColor(calibratedWhite: 0.9, alpha: 1))
         super.init(frame: .zero)
         addSubview(picture)
+        // Only a soft darkening from the left, behind the words.
         shade.wantsLayer = true
         let g = CAGradientLayer()
-        g.colors = [Look.deep.withAlphaComponent(0.92).cgColor, Look.deep.withAlphaComponent(0).cgColor]
+        g.colors = [Look.deep.withAlphaComponent(0.7).cgColor, Look.deep.withAlphaComponent(0).cgColor]
         g.startPoint = CGPoint(x: 0, y: 0.5)
-        g.endPoint = CGPoint(x: 0.75, y: 0.5)
+        g.endPoint = CGPoint(x: 0.6, y: 0.5)
         shade.layer = g
         addSubview(shade)
-        foot.wantsLayer = true
-        let f = CAGradientLayer()
-        f.colors = [Look.deep.withAlphaComponent(0).cgColor, Look.deep.withAlphaComponent(0.85).cgColor]
-        foot.layer = f
-        addSubview(foot)
+        name.shadow = { let sh = NSShadow(); sh.shadowBlurRadius = 8; sh.shadowColor = NSColor(calibratedWhite: 0, alpha: 0.6); return sh }()
+        story.shadow = name.shadow
         [name, story, play, info].forEach { addSubview($0) }
-        play.onClick = onPlay
-        info.onClick = onInfo
-        if let url = t.backdrop ?? t.thumb {
-            Images.shared.load(url) { [weak self] img in self?.picture.image = img }
+        play.onClick = { [weak self] in if let t = self?.current { self?.onPlay(t) } }
+        info.onClick = { [weak self] in if let t = self?.current { self?.onInfo(t) } }
+        show(animated: false)
+        if titles.count > 1 {
+            turn = Timer.scheduledTimer(withTimeInterval: 12, repeats: true) { [weak self] _ in self?.next() }
         }
     }
     required init?(coder: NSCoder) { fatalError() }
+    deinit { turn?.invalidate() }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil { turn?.invalidate(); turn = nil }
+    }
+
+    private var current: Title? { return titles.isEmpty ? nil : titles[index] }
+
+    private func next() {
+        guard !titles.isEmpty else { return }
+        index = (index + 1) % titles.count
+        show(animated: true)
+    }
+
+    private func show(animated: Bool) {
+        guard let t = current else { return }
+        if animated {
+            let fade = CATransition()
+            fade.type = .fade
+            fade.duration = 1.0
+            layer?.add(fade, forKey: "turn")
+        }
+        name.stringValue = t.title
+        story.stringValue = t.overview ?? ""
+        picture.image = nil
+        if let url = t.backdrop ?? t.thumb {
+            Images.shared.load(url) { [weak self] img in
+                guard let self = self, self.current?.id == t.id else { return }
+                self.picture.image = img
+            }
+        }
+        needsLayout = true
+    }
 
     override func layout() {
         super.layout()
         picture.frame = bounds
         shade.frame = bounds
-        foot.frame = NSRect(x: 0, y: bounds.height - 120, width: bounds.width, height: 120)
-        let w = min(560, bounds.width - 96)
-        name.frame = NSRect(x: 48, y: 150, width: w, height: 54)
-        story.frame = NSRect(x: 48, y: 212, width: w, height: 110)
-        play.frame = NSRect(x: 48, y: 340, width: play.intrinsicContentSize.width, height: 40)
-        info.frame = NSRect(x: 48 + play.frame.width + 12, y: 340, width: info.intrinsicContentSize.width, height: 40)
+        let w = min(620, bounds.width - 96)
+        let bottom = bounds.height - 56
+        play.frame = NSRect(x: 48, y: bottom - 40, width: play.intrinsicContentSize.width, height: 40)
+        info.frame = NSRect(x: 48 + play.frame.width + 12, y: bottom - 40, width: info.intrinsicContentSize.width, height: 40)
+        story.frame = NSRect(x: 48, y: bottom - 40 - 16 - 88, width: w, height: 88)
+        name.frame = NSRect(x: 48, y: story.frame.minY - 60, width: w, height: 56)
     }
 }

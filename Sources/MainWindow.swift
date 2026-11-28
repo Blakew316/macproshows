@@ -147,6 +147,7 @@ final class MainWindow: NSWindowController, NSWindowDelegate {
         guard let content = window?.contentView, let p = page else { return }
         scroll.frame = content.bounds
         let w = scroll.contentSize.width
+        Page.viewport = content.bounds.height
         p.frame = NSRect(x: 0, y: 0, width: w, height: max(p.height(for: w), scroll.contentSize.height))
         p.needsLayout = true
         let barHeight: CGFloat = 60
@@ -161,9 +162,12 @@ final class MainWindow: NSWindowController, NSWindowDelegate {
         var x: CGFloat = 2
         for (b, k) in [(movies, "movie"), (shows, "show")] {
             let on = k == kind
+            let centred = NSMutableParagraphStyle()
+            centred.alignment = .center
             b.attributedTitle = NSAttributedString(string: b.title, attributes: [
                 .foregroundColor: on ? Look.deep : NSColor.white,
-                .font: NSFont.systemFont(ofSize: 14, weight: .semibold)])
+                .font: NSFont.systemFont(ofSize: 14, weight: .semibold), .paragraphStyle: centred])
+            b.alignment = .center
             b.layer?.backgroundColor = (on ? NSColor(calibratedWhite: 1, alpha: 0.92) : NSColor.clear).cgColor
             b.frame = NSRect(x: x, y: 2, width: 120, height: 28)
             x += 120
