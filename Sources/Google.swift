@@ -9,7 +9,7 @@ enum Google {
     static let scope = "https://www.googleapis.com/auth/drive.readonly"
 
     /// The client's secret (Google asks for it even from a desktop app), typed in once on this Mac.
-    static var secret: String? { Keychain.get("google.secret") }
+    static var secret: String? { Keychain.get("google.secret") ?? BuiltIn.get("google.secret") }
     static var signedIn: Bool { Keychain.get("google.refresh") != nil }
 
     private static var access: String?

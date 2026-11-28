@@ -60,8 +60,12 @@ final class PageButton: NSButton {
         layer?.backgroundColor = (main ? NSColor.white : NSColor(calibratedWhite: 1, alpha: 0.18)).cgColor
         layer?.borderWidth = main ? 0 : 1
         layer?.borderColor = NSColor(calibratedWhite: 1, alpha: 0.25).cgColor
+        let centred = NSMutableParagraphStyle()
+        centred.alignment = .center
         attributedTitle = NSAttributedString(string: title, attributes: [
-            .foregroundColor: main ? NSColor.black : NSColor.white, .font: NSFont.systemFont(ofSize: 15, weight: .semibold)])
+            .foregroundColor: main ? NSColor.black : NSColor.white, .font: NSFont.systemFont(ofSize: 15, weight: .semibold),
+            .paragraphStyle: centred])
+        alignment = .center
         target = self
         action = #selector(clicked)
     }

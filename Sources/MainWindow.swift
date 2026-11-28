@@ -194,43 +194,44 @@ final class MainWindow: NSWindowController, NSWindowDelegate {
     }
 }
 
-/// First run: the Google client secret (and an optional TMDB key for posters), then Google's sign-in.
+/// First run: the app's emblem and name, and Sign in with Google. (The keys come built into the app; only when they
+/// don't is there a field for the client secret.)
 final class SetupPage: Page {
     private let secret = NSSecureTextField()
-    private let tmdb = NSTextField()
     private let go = PageButton("Sign in with Google", main: true)
     private let note: NSTextField
     private let box = FlippedView()
 
     init(onDone: @escaping () -> Void) {
         note = Look.wrapping("", size: 14, color: Look.dim)
+        note.alignment = .center
         super.init(frame: .zero)
         let logo = NSImageView()
         logo.image = Bundle.main.image(forResource: "emblem")
         logo.imageScaling = .scaleProportionallyUpOrDown
         let name = Look.label("Woodruff Watch", size: 30, weight: .bold)
-        name.frame = NSRect(x: 76, y: 14, width: 400, height: 38)
-        box.addSubview(name)
-        let intro = Look.wrapping("Your Movies and TV Shows from Google Drive. Type in the app's Google client secret once (from Google Cloud Console, Credentials, the Desktop app client made for this Mac), and, if you have one, a TMDB key for posters.", size: 15, color: Look.text)
-        secret.placeholderString = "Google client secret"
-        secret.stringValue = Google.secret ?? ""
-        tmdb.placeholderString = "TMDB key or read token (optional, for posters)"
-        tmdb.stringValue = TMDB.key ?? ""
-        for f in [secret, tmdb] as [NSTextField] { f.font = NSFont.systemFont(ofSize: 15); f.focusRingType = .none }
-        [logo, intro, secret, tmdb, go, note].forEach { box.addSubview($0) }
+        [logo, name, go, note].forEach { box.addSubview($0) }
         logo.frame = NSRect(x: 0, y: 0, width: 64, height: 64)
-        intro.frame = NSRect(x: 0, y: 80, width: 480, height: 80)
-        secret.frame = NSRect(x: 0, y: 176, width: 480, height: 26)
-        tmdb.frame = NSRect(x: 0, y: 214, width: 480, height: 26)
-        go.frame = NSRect(x: 0, y: 262, width: 220, height: 40)
-        note.frame = NSRect(x: 0, y: 316, width: 480, height: 80)
+        name.frame = NSRect(x: 76, y: 13, width: 300, height: 38)
+        var y: CGFloat = 92
+        let needsSecret = Google.secret == nil
+        if needsSecret {
+            secret.placeholderString = "Google client secret"
+            secret.font = NSFont.systemFont(ofSize: 15)
+            secret.frame = NSRect(x: 0, y: y, width: 340, height: 26)
+            box.addSubview(secret)
+            y += 42
+        }
+        go.frame = NSRect(x: 0, y: y, width: 340, height: 44)
+        note.frame = NSRect(x: 0, y: y + 60, width: 340, height: 60)
         addSubview(box)
         go.onClick = { [weak self] in
             guard let self = self else { return }
-            let s = self.secret.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !s.isEmpty else { self.note.stringValue = "Type in the client secret first."; return }
-            Keychain.set(s, for: "google.secret")
-            Keychain.set(self.tmdb.stringValue.trimmingCharacters(in: .whitespacesAndNewlines), for: "tmdb.key")
+            if needsSecret {
+                let s = self.secret.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !s.isEmpty else { self.note.stringValue = "Type in the client secret first."; return }
+                Keychain.set(s, for: "google.secret")
+            }
             self.note.stringValue = "Sign in in the browser window that opened, then come back here."
             Google.signIn { error in
                 if let e = error { self.note.stringValue = e.localizedDescription } else { onDone() }
@@ -242,6 +243,6 @@ final class SetupPage: Page {
     override func height(for width: CGFloat) -> CGFloat { return 600 }
     override func layout() {
         super.layout()
-        box.frame = NSRect(x: max(24, (bounds.width - 480) / 2), y: 120, width: 480, height: 420)
+        box.frame = NSRect(x: max(24, (bounds.width - 340) / 2), y: max(40, (bounds.height - 260) / 2), width: 340, height: 260)
     }
 }

@@ -3,7 +3,7 @@ import AppKit
 /// Posters and stories from The Movie Database, when a TMDB key has been typed in (optional: without one, each title
 /// shows Drive's own picture of its video).
 enum TMDB {
-    static var key: String? { Keychain.get("tmdb.key") }
+    static var key: String? { Keychain.get("tmdb.key") ?? BuiltIn.get("tmdb.key") }
 
     struct Found { var poster: String?; var backdrop: String?; var overview: String?; var year: Int? }
 
