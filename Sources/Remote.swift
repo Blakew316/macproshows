@@ -55,7 +55,6 @@ enum Remote {
     /// One open line from the meeting point, each command coming down it as it's sent (no asking again between them):
     /// the trackpad as smooth as the internet allows. When the meeting point can't stream, asking over and over
     /// (`wait`) instead.
-    private static var reader: StreamReader?
     private static let streamSession: URLSession = {
         let c = URLSessionConfiguration.default
         c.timeoutIntervalForRequest = 30      // the line says it's alive every ten seconds
