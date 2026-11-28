@@ -13,6 +13,9 @@ enum PointerLink {
     private static let queue = DispatchQueue(label: "pointer")
     private static var fd: Int32 = -1
     private static var launched = Date.distantPast
+    /// When it was last started again because it answered without the permission working.
+    private static var restarted = Date.distantPast
+    private static var restarts = 0
 
     /// Its permission, and the text box with the focus elsewhere, as last asked (`refresh`).
     private(set) static var trusted = false
@@ -45,6 +48,15 @@ enum PointerLink {
         try? FileManager.default.removeItem(at: installed)
         do { try FileManager.default.copyItem(at: bundled, to: installed) } catch { Log.note("couldn't install the pointer helper: \(error.localizedDescription)") }
         closeSocket()
+    }
+
+    private static func stop() {
+        let kill = Process()
+        kill.launchPath = "/usr/bin/pkill"
+        kill.arguments = ["-f", installed.path + "/Contents/MacOS/Pointer"]
+        kill.launch(); kill.waitUntilExit()
+        closeSocket()
+        usleep(300_000)
     }
 
     private static func closeSocket() {
@@ -125,6 +137,17 @@ enum PointerLink {
                 }
             }
             DispatchQueue.main.async { answering = true; trusted = isTrusted; focus = box }
+            // Running without the permission: on older macOS, one given while it runs only takes once it starts
+            // again. So it's started again, once a minute at most, until it has it.
+            // (Three times at most: each start may show macOS's own prompt when it really hasn't got it.)
+            if !isTrusted, restarts < 3, Date().timeIntervalSince(restarted) > 60 {
+                restarted = Date()
+                restarts += 1
+                Log.note("the pointer helper hasn't got Accessibility; starting it again")
+                stop()
+                launched = .distantPast
+                _ = connect()
+            }
         }
     }
 
