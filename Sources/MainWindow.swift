@@ -12,6 +12,7 @@ final class PassThrough: FlippedView {
 final class MainWindow: NSWindowController, NSWindowDelegate {
     private let bar = PassThrough()
     private let search = NSSearchField()
+    private let searchPill = FlippedView()
     private let picker = FlippedView()
     private let scroll = NSScrollView()
     private let movies = NSButton(), shows = NSButton()
@@ -61,21 +62,28 @@ final class MainWindow: NSWindowController, NSWindowDelegate {
         lift.shadowOffset = NSSize(width: 0, height: -2)
         lift.shadowColor = NSColor(calibratedWhite: 0, alpha: 0.5)
         // Movies | TV Shows: one capsule, the chosen half filled.
-        picker.wantsLayer = true
-        picker.shadow = lift
-        picker.layer?.cornerRadius = 16
-        picker.layer?.backgroundColor = Look.deep.withAlphaComponent(0.55).cgColor
-        picker.layer?.borderWidth = 1
-        picker.layer?.borderColor = NSColor(calibratedWhite: 1, alpha: 0.14).cgColor
-        bar.addSubview(picker)
+        // The search box sits in the same capsule as the switch.
+        for pill in [picker, searchPill] {
+            pill.wantsLayer = true
+            pill.shadow = lift
+            pill.layer?.cornerRadius = 16
+            pill.layer?.backgroundColor = Look.deep.withAlphaComponent(0.55).cgColor
+            pill.layer?.borderWidth = 1
+            pill.layer?.borderColor = NSColor(calibratedWhite: 1, alpha: 0.14).cgColor
+            bar.addSubview(pill)
+        }
         search.placeholderString = "Search movies and shows"
         search.font = NSFont.systemFont(ofSize: 14)
         search.sendsSearchStringImmediately = false
         search.sendsWholeSearchString = false
         search.target = self
         search.action = #selector(searched)
-        search.shadow = lift
-        bar.addSubview(search)
+        search.isBezeled = false
+        search.isBordered = false
+        search.drawsBackground = false
+        search.focusRingType = .none
+        search.textColor = NSColor.white
+        searchPill.addSubview(search)
         status.shadow = lift
         for (b, title, sel) in [(movies, "Movies", #selector(showMovies)), (shows, "TV Shows", #selector(showShows))] {
             b.title = title
@@ -201,8 +209,9 @@ final class MainWindow: NSWindowController, NSWindowDelegate {
             x += 120
         }
         picker.frame = NSRect(x: (bar.bounds.width - 244) / 2, y: 14, width: 244, height: 32)
-        let searchWidth = min(260, max(160, (bar.bounds.width - 244) / 2 - 72))
-        search.frame = NSRect(x: bar.bounds.width - 24 - searchWidth, y: 16, width: searchWidth, height: 28)
+        let searchWidth = min(244, max(160, (bar.bounds.width - 244) / 2 - 48))
+        searchPill.frame = NSRect(x: bar.bounds.width - 24 - searchWidth, y: 14, width: searchWidth, height: 32)
+        search.frame = NSRect(x: 8, y: 5, width: searchWidth - 16, height: 22)
         // "Updating…": at the left, after Back when there is one.
         let left: CGFloat = inDetail ? 184 : 84
         status.frame = NSRect(x: left, y: 21, width: max(0, picker.frame.minX - left - 16), height: 20)
