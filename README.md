@@ -12,3 +12,11 @@ shared with the Woodruff apps.
 - Where each video was left off is kept on that Mac (Continue Watching).
 - Apple's player on High Sierra plays MP4, M4V and MOV (H.264, and HEVC slowly in software). MKV files and DTS or
   TrueHD sound can't be played there; the app says so.
+
+## Films above 1080p
+
+The Mac Pro can't play 4K itself. For a film bigger than 1080p, the app asks the Mac Studio's converter
+(`relay/relay.py`, port 8790), which fetches the film from Drive and converts it to 1080p as it plays with Apple's
+hardware video engine (ffmpeg, h264_videotoolbox), so the Mac Studio's processor is barely used. Everything else
+plays straight from Drive. Set it up once on the Mac Studio: `./relay/install.sh` (runs at login, kept running; log
+in `~/Library/Logs/macproshows-relay.log`). The Mac Studio has to be on for 4K films.

@@ -10,6 +10,11 @@ enum Drive {
         let created: String
         let thumbnail: String?
         let durationMs: Double?
+        let width: Int?
+        let height: Int?
+
+        /// Bigger than 1080p: too much for the Mac Pro to play itself (`PlayerWindow` has the Mac Studio convert it).
+        var tooBig: Bool { return (width ?? 0) > 1920 || (height ?? 0) > 1088 }
 
         var isFolder: Bool { return mimeType == "application/vnd.google-apps.folder" }
         var isVideo: Bool {
@@ -19,7 +24,7 @@ enum Drive {
         }
     }
 
-    static let fields = "nextPageToken,files(id,name,mimeType,size,createdTime,thumbnailLink,videoMediaMetadata(durationMillis))"
+    static let fields = "nextPageToken,files(id,name,mimeType,size,createdTime,thumbnailLink,videoMediaMetadata(durationMillis,width,height))"
 
     /// Every file matching [q], all pages; [done] on the main thread.
     static func files(_ q: String, fields: String = Drive.fields, limit: Int? = nil, _ done: @escaping (Result<[File], Error>) -> Void) {
@@ -44,7 +49,8 @@ enum Drive {
                                         size: Int64(f["size"] as? String ?? "") ?? 0,
                                         created: f["createdTime"] as? String ?? "",
                                         thumbnail: f["thumbnailLink"] as? String,
-                                        durationMs: (meta?["durationMillis"] as? String).flatMap { Double($0) }))
+                                        durationMs: (meta?["durationMillis"] as? String).flatMap { Double($0) },
+                                        width: meta?["width"] as? Int, height: meta?["height"] as? Int))
                     }
                     if let next = j["nextPageToken"] as? String, limit.map({ all.count < $0 }) ?? true { page(next) } else { done(.success(all)) }
                 }

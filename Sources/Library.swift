@@ -14,6 +14,17 @@ struct Title: Codable {
     var backdrop: String?
     var overview: String?
     var looked: Bool?       // TMDB has been asked
+    var width: Int?         // a film's picture, from Drive
+    var height: Int?
+    var durationMs: Double?
+
+    init(id: String, kind: String, name: String, title: String, year: Int?, file: String?, added: String, thumb: String?,
+         poster: String?, backdrop: String?, overview: String?, looked: Bool?, width: Int? = nil, height: Int? = nil,
+         durationMs: Double? = nil) {
+        self.id = id; self.kind = kind; self.name = name; self.title = title; self.year = year; self.file = file
+        self.added = added; self.thumb = thumb; self.poster = poster; self.backdrop = backdrop; self.overview = overview
+        self.looked = looked; self.width = width; self.height = height; self.durationMs = durationMs
+    }
 }
 
 /// An episode of a show.
@@ -59,6 +70,14 @@ final class Library {
         if let d = try? Data(contentsOf: file), let s = try? JSONDecoder().decode(Saved.self, from: d) {
             movies = s.movies; shows = s.shows; updated = s.updated
         }
+    }
+
+    /// Each video's size and length, by its Drive file (films from the library, episodes as their show is opened).
+    private var episodeVideos: [String: (big: Bool, durationMs: Double?)] = [:]
+    func video(_ file: String) -> (big: Bool, durationMs: Double?) {
+        if let e = episodeVideos[file] { return e }
+        if let t = movies.first(where: { $0.file == file }) { return ((t.width ?? 0) > 1920 || (t.height ?? 0) > 1088, t.durationMs) }
+        return (false, nil)
     }
 
     func title(_ id: String) -> Title? {
@@ -116,7 +135,8 @@ final class Library {
             for f in list where f.isVideo {
                 let n = Names.parse(f.name, stripExtension: true)
                 out.append(Title(id: f.id, kind: "movie", name: f.name, title: n.title, year: n.year, file: f.id,
-                                 added: f.created, thumb: f.thumbnail, poster: nil, backdrop: nil, overview: nil, looked: nil))
+                                 added: f.created, thumb: f.thumbnail, poster: nil, backdrop: nil, overview: nil, looked: nil,
+                                 width: f.width, height: f.height, durationMs: f.durationMs))
             }
             let folders = list.filter { $0.isFolder }
             var left = folders.count
@@ -126,7 +146,8 @@ final class Library {
                     if case .success(let inside) = r, let v = inside.filter({ $0.isVideo }).max(by: { $0.size < $1.size }) {
                         let n = Names.parse(f.name, stripExtension: false)
                         out.append(Title(id: f.id, kind: "movie", name: f.name, title: n.title, year: n.year, file: v.id,
-                                         added: f.created, thumb: v.thumbnail, poster: nil, backdrop: nil, overview: nil, looked: nil))
+                                         added: f.created, thumb: v.thumbnail, poster: nil, backdrop: nil, overview: nil, looked: nil,
+                                         width: v.width, height: v.height, durationMs: v.durationMs))
                     }
                     left -= 1
                     if left == 0 { done(out, nil) }
@@ -153,7 +174,7 @@ final class Library {
         if Check.on {
             let eps = (1...2).flatMap { s in (1...6).map { (e: Int) -> Episode in
                 Episode(file: Drive.File(id: "\(show.id)-\(s)-\(e)", name: "S\(s)E\(e)", mimeType: "video/mp4", size: 0, created: "",
-                                         thumbnail: nil, durationMs: 2_820_000),
+                                         thumbnail: nil, durationMs: 2_820_000, width: 1920, height: 1080),
                         season: s, number: e, label: "\(e). Episode \(e)") } }
             DispatchQueue.main.async { done(eps) }
             return
@@ -164,6 +185,7 @@ final class Library {
             let seasons = top.filter { $0.isFolder }
             var left = seasons.count
             func finish() {
+                for e in out { self.episodeVideos[e.file.id] = (e.file.tooBig, e.file.durationMs) }
                 done(out.sorted { ($0.season, $0.number ?? 999, $0.file.name) < ($1.season, $1.number ?? 999, $1.file.name) })
             }
             guard left > 0 else { finish(); return }
