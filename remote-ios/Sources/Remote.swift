@@ -1,56 +1,58 @@
 import SwiftUI
 
-/// The remote, as Woodruff's: what's playing on the Mac Pro at the top, the round clickpad (swipe or press the
+/// The remote, as Woodruff's: the round clickpad (swipe or press the
 /// arrows, OK in the middle; OK plays and pauses a film), Back and Mute, the keyboard, the volume rocker.
 struct RemoteView: View {
     @EnvironmentObject var hub: Hub
     @EnvironmentObject var keyboard: KeyboardModel
 
     var body: some View {
-        let key: CGFloat = 58
-        VStack(spacing: 14) {
-            HStack {
-                StatusChip()
-                Spacer()
-            }
-            .padding(.horizontal, 20)
-            NowPlayingPanel()
-                .padding(.horizontal, 16)
-            // The clickpad takes the room that's left, as large as it fits.
-            GeometryReader { g in
-                let pad = max(170, min(g.size.width - 96, g.size.height - 24, 330))
+        GeometryReader { g in
+            // The clickpad as wide as the screen allows (and the height leaves room for the keys under it); the keys
+            // scale with it, so the whole remote stays in proportion on any iPhone.
+            let pad = min(g.size.width - 40, g.size.height * 0.56, 430)
+            let key = min(80, max(58, pad * 0.2))
+            let gap = key * 0.26
+            VStack(spacing: 0) {
+                HStack {
+                    StatusChip()
+                    Spacer()
+                }
+                .padding(.horizontal, 20)
+                Spacer(minLength: 12)
                 Clickpad(size: pad) { send($0) }
+                    // Full Screen and Close Film in the square's top corners, clear of the circle.
                     .overlay(alignment: .topLeading) {
-                        RoundKey(symbol: "arrow.up.left.and.arrow.down.right", label: "Full Screen", size: 46) { hub.send(["op": "fullscreen"]) }
-                            .offset(x: -22, y: -4)
+                        RoundKey(symbol: "arrow.up.left.and.arrow.down.right", label: "Full Screen", size: key * 0.78) { hub.send(["op": "fullscreen"]) }
+                            .offset(x: -6, y: -6)
                     }
                     .overlay(alignment: .topTrailing) {
-                        RoundKey(symbol: "xmark", label: "Close Film", size: 46) { hub.send(["op": "close"]) }
-                            .offset(x: 22, y: -4)
+                        RoundKey(symbol: "xmark", label: "Close Film", size: key * 0.78) { hub.send(["op": "close"]) }
+                            .offset(x: 6, y: -6)
                     }
-                    .frame(width: g.size.width, height: g.size.height)
+                Spacer(minLength: 16)
+                keys(key, gap)
+                    .frame(width: pad)
+                Spacer(minLength: 10).frame(maxHeight: 24)
             }
-            keys(key)
+            .frame(width: g.size.width, height: g.size.height)
         }
         .padding(.top, 6)
-        .padding(.bottom, 12)
         .background(Color.black)
     }
 
-    private func keys(_ key: CGFloat) -> some View {
-        GlassEffectContainer(spacing: 16) {
+    private func keys(_ key: CGFloat, _ gap: CGFloat) -> some View {
+        GlassEffectContainer(spacing: gap) {
             HStack(alignment: .center, spacing: 0) {
-                VStack(spacing: 16) {
+                VStack(spacing: gap) {
                     RoundKey(symbol: "chevron.backward", label: "Back", size: key) { hub.send(["op": "key", "key": "escape"]) }
                     RoundKey(symbol: (hub.state.muted ?? false) ? "speaker.slash.fill" : "speaker.wave.2.fill", label: "Mute", size: key) { hub.send(["op": "mute"]) }
                 }
-                .frame(maxWidth: .infinity)
+                Spacer(minLength: 0)
                 RoundKey(symbol: "keyboard", label: "Keyboard", size: key, tint: hub.state.typing != nil ? Look.cyan.opacity(0.5) : nil) { keyboard.openByHand() }
-                    .frame(maxWidth: .infinity)
-                VolumeRocker(width: key, height: key * 2 + 16) { up in hub.send(["op": "volume", "by": up ? 6 : -6]) }
-                    .frame(maxWidth: .infinity)
+                Spacer(minLength: 0)
+                VolumeRocker(width: key, height: key * 2 + gap) { up in hub.send(["op": "volume", "by": up ? 6 : -6]) }
             }
-            .frame(maxWidth: 340)
         }
     }
 
@@ -61,101 +63,6 @@ struct RemoteView: View {
             return
         }
         hub.send(["op": "key", "key": key])
-    }
-}
-
-/// What's playing: its picture and name, where it is, and Play/Pause and skipping.
-struct NowPlayingPanel: View {
-    @EnvironmentObject var hub: Hub
-    @State private var scrub: Double?
-
-    var body: some View {
-        let s = hub.state
-        let t = hub.item(s.titleID)
-        Group {
-            if s.playing {
-                VStack(spacing: 14) {
-                    HStack(spacing: 14) {
-                        Picture(t?.poster) { Rectangle().fill(Color(white: 0.15)) }
-                            .frame(width: 48, height: 72)
-                            .clipShape(.rect(cornerRadius: 8))
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(s.title ?? "Playing").font(.headline).lineLimit(2)
-                            Text((s.paused ?? false) ? "Paused on Mac Pro" : "Playing on Mac Pro").font(.subheadline).foregroundStyle(.secondary)
-                        }
-                        Spacer(minLength: 0)
-                    }
-                    if let dur = s.dur, dur > 0 {
-                        Scrubber(value: scrub ?? s.pos ?? 0, total: dur) { scrub = $0 } done: { to in
-                            hub.send(["op": "seekTo", "pos": to])
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { scrub = nil }
-                        }
-                    }
-                    HStack(spacing: 44) {
-                        transport("gobackward.10") { hub.send(["op": "seek", "by": -10]) }
-                        transport((s.paused ?? true) ? "play.fill" : "pause.fill", size: 34) { hub.send(["op": "toggle"]) }
-                        transport("goforward.30") { hub.send(["op": "seek", "by": 30]) }
-                    }
-                }
-                .padding(16)
-                .glassEffect(.regular, in: .rect(cornerRadius: 26))
-                .transition(.scale(scale: 0.95).combined(with: .opacity))
-            }
-        }
-        .animation(.spring(response: 0.4, dampingFraction: 0.85), value: s.playing)
-    }
-
-    private func transport(_ symbol: String, size: CGFloat = 24, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol).font(.system(size: size, weight: .semibold))
-                .contentTransition(.symbolEffect(.replace))
-                .frame(width: 52, height: 52).contentShape(Rectangle())
-        }
-        .buttonStyle(PressScale())
-        .foregroundStyle(.white)
-        .sensoryFeedback(.impact(weight: .light), trigger: symbol)
-    }
-}
-
-/// A slim bar that thickens under the finger; the times under it.
-struct Scrubber: View {
-    var value: Double
-    var total: Double
-    var changing: (Double) -> Void
-    var done: (Double) -> Void
-    @State private var dragging = false
-
-    var body: some View {
-        VStack(spacing: 6) {
-            GeometryReader { g in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(.white.opacity(0.25))
-                    Capsule().fill(.white).frame(width: g.size.width * min(1, max(0, value / total)))
-                }
-                .frame(height: dragging ? 10 : 6)
-                .frame(maxHeight: .infinity)
-                .contentShape(Rectangle())
-                .gesture(DragGesture(minimumDistance: 0)
-                    .onChanged { v in
-                        dragging = true
-                        changing(min(total, max(0, v.location.x / g.size.width * total)))
-                    }
-                    .onEnded { v in
-                        dragging = false
-                        done(min(total, max(0, v.location.x / g.size.width * total)))
-                    })
-            }
-            .frame(height: 20)
-            .animation(.spring(response: 0.25), value: dragging)
-            HStack {
-                Text(clock(value))
-                Spacer()
-                Text("-" + clock(total - value))
-            }
-            .font(.caption.monospacedDigit())
-            .foregroundStyle(.secondary)
-        }
-        .sensoryFeedback(.selection, trigger: dragging)
     }
 }
 
