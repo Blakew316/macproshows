@@ -16,6 +16,8 @@ enum PointerLink {
 
     /// Its permission, and the text box with the focus elsewhere, as last asked (`refresh`).
     private(set) static var trusted = false
+    /// The helper answered the last time it was asked (false: it isn't running, or couldn't be started).
+    private(set) static var answering = false
     private(set) static var focus: [String: Any]?
 
     /// Put in place (when this build's differs from the one there) and started.
@@ -110,7 +112,10 @@ enum PointerLink {
     /// Its permission and the focused text box asked again (each second, from Remote).
     static func refresh() {
         queue.async {
-            guard write("trusted"), let t = readLine() else { return }
+            guard write("trusted"), let t = readLine() else {
+                DispatchQueue.main.async { answering = false; trusted = false; focus = nil }
+                return
+            }
             let isTrusted = t == "1"
             var box: [String: Any]?
             if isTrusted, write("focus"), let f = readLine(), f != "none" {
@@ -119,7 +124,7 @@ enum PointerLink {
                     box = ["label": unhex(parts[0]), "text": unhex(parts[1]), "secure": parts[2] == "1"]
                 }
             }
-            DispatchQueue.main.async { trusted = isTrusted; focus = box }
+            DispatchQueue.main.async { answering = true; trusted = isTrusted; focus = box }
         }
     }
 

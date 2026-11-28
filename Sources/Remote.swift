@@ -79,7 +79,7 @@ enum Remote {
     private static func sendState(force: Bool) {
         let p = main?.playerWindow
         if Date().timeIntervalSince(volumeCache.2) > 5 || force { let v = Volume.read(); volumeCache = (v.0, v.1, Date()) }
-        var s: [String: Any] = ["muted": volumeCache.1, "pointer": PointerLink.trusted, "build": Updater.current]
+        var s: [String: Any] = ["muted": volumeCache.1, "pointer": PointerLink.trusted, "helper": PointerLink.answering, "build": Updater.current]
         if let v = volumeCache.0 { s["volume"] = v; s["volumeKind"] = "mac" }
         else if let p = p { s["volume"] = p.filmVolume; s["volumeKind"] = "film" }
         if let t = Typing.current() { s["typing"] = t }
