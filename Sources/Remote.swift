@@ -25,7 +25,7 @@ enum Remote {
         guard !Check.on, base != nil, key != nil, !running else { return }
         main = m
         running = true
-        wait()
+        stream()
         PointerLink.start()
         Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in PointerLink.refresh(); sendState(force: false) }
         // The library again now and then, in case the meeting point lost it.
@@ -48,6 +48,36 @@ enum Remote {
     private static func post(_ path: String, _ body: Any) {
         guard let r = request(path, body: body) else { return }
         session.dataTask(with: r).resume()
+    }
+
+    // MARK: The phone's commands
+
+    /// One open line from the meeting point, each command coming down it as it's sent (no asking again between them):
+    /// the trackpad as smooth as the internet allows. When the meeting point can't stream, asking over and over
+    /// (`wait`) instead.
+    private static var reader: StreamReader?
+    private static let streamSession: URLSession = {
+        let c = URLSessionConfiguration.default
+        c.timeoutIntervalForRequest = 30      // the line says it's alive every ten seconds
+        c.timeoutIntervalForResource = 7 * 24 * 3600
+        return URLSession(configuration: c, delegate: StreamDelegate.shared, delegateQueue: OperationQueue.main)
+    }()
+
+    private static func stream() {
+        guard let r = request("/mac/stream") else { return }
+        let task = streamSession.dataTask(with: r)
+        StreamDelegate.shared.onLine = { line in
+            guard let c = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { return }
+            if failing { Log.note("the phone remote is connected again (stream)"); failing = false }
+            if !c.isEmpty { handle(c) }
+        }
+        StreamDelegate.shared.onEnd = { status, err in
+            if status == 404 { Log.note("the meeting point can't stream; asking instead"); wait(); return }
+            if !failing { Log.note("the phone remote's stream ended (\(err?.localizedDescription ?? "status \(status)")); again") }
+            failing = status != 200
+            DispatchQueue.main.asyncAfter(deadline: .now() + (failing ? 5 : 0.5)) { stream() }
+        }
+        task.resume()
     }
 
     /// Asks for the phone's commands, over and over.
@@ -186,6 +216,37 @@ enum Remote {
     private static func trusted() -> Bool {
         if !PointerLink.trusted { PointerLink.send("trusted") }
         return PointerLink.trusted
+    }
+}
+
+/// Reads the meeting point's stream a line at a time, as it comes.
+final class StreamDelegate: NSObject, URLSessionDataDelegate {
+    static let shared = StreamDelegate()
+    var onLine: (Data) -> Void = { _ in }
+    var onEnd: (Int, Error?) -> Void = { _, _ in }
+    private var buffer = Data()
+    private var status = 0
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+                    completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+        status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        buffer = Data()
+        completionHandler(status == 200 ? .allow : .cancel)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        buffer.append(data)
+        while let i = buffer.firstIndex(of: 10) {
+            let line = buffer.subdata(in: buffer.startIndex..<i)
+            buffer.removeSubrange(buffer.startIndex...i)
+            if !line.isEmpty { onLine(line) }
+        }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        let s = status
+        status = 0
+        onEnd(s, error)
     }
 }
 

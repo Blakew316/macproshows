@@ -103,13 +103,75 @@ final class Hub: ObservableObject {
         guard timer == nil else { return }
         refresh()
         loadLibrary()
-        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.refresh() }
-        flushTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] _ in self?.flush() }
+        connect()
+        // Asked for every second only while the live line is down (it brings the state as it changes).
+        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            guard let self, self.socket == nil || !self.live else { return }
+            self.refresh()
+        }
+        // The trackpad's moves go out 60 times a second, added up between.
+        flushTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60, repeats: true) { [weak self] _ in self?.flush() }
     }
 
     func stop() {
         timer?.invalidate(); timer = nil
         flushTimer?.invalidate(); flushTimer = nil
+        socket?.cancel(with: .goingAway, reason: nil)
+        socket = nil
+        live = false
+    }
+
+    // MARK: The live line (a WebSocket to the meeting point): commands out at once, the Mac Pro's state back as it
+    // changes. Plain requests whenever it's down.
+
+    private var socket: URLSessionWebSocketTask?
+    private var live = false
+    private var generation = 0
+
+    private func connect() {
+        guard configured, socket == nil, var r = request("/phone/ws") else { return }
+        r.url = URL(string: base.replacingOccurrences(of: "https://", with: "wss://") + "/phone/ws")
+        generation += 1
+        let me = generation
+        let ws = session.webSocketTask(with: r)
+        socket = ws
+        ws.resume()
+        receive(ws, me)
+    }
+
+    private func receive(_ ws: URLSessionWebSocketTask, _ me: Int) {
+        ws.receive { [weak self] result in
+            DispatchQueue.main.async {
+                guard let self, me == self.generation else { return }
+                switch result {
+                case .failure:
+                    self.live = false
+                    self.socket = nil
+                    // Again in a moment, while the app's open.
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { if self.timer != nil { self.connect() } }
+                case .success(let m):
+                    self.live = true
+                    if self.reached != true { self.reached = true }
+                    if case .string(let text) = m, let data = text.data(using: .utf8),
+                       let a = try? JSONDecoder().decode(StateAnswer.self, from: data) {
+                        if self.online != a.online { self.online = a.online }
+                        if self.state != a.state { self.state = a.state }
+                        if a.online, self.library.movies.isEmpty, self.library.shows.isEmpty { self.loadLibrary() }
+                    }
+                    self.receive(ws, me)
+                }
+            }
+        }
+    }
+
+    /// Down the live line, or as a request when it's down.
+    private func deliver(_ body: [String: Any]) -> Bool {
+        guard live, let ws = socket, let data = try? JSONSerialization.data(withJSONObject: body),
+              let text = String(data: data, encoding: .utf8) else { return false }
+        ws.send(.string(text)) { [weak self] err in
+            if err != nil { DispatchQueue.main.async { self?.live = false } }
+        }
+        return true
     }
 
     private func request(_ path: String, body: Any? = nil) -> URLRequest? {
@@ -155,6 +217,7 @@ final class Hub: ObservableObject {
 
     /// A command for the Mac Pro.
     func send(_ c: [String: Any]) {
+        if deliver(c) { return }
         guard let r = request("/phone/cmd", body: c) else { return }
         session.dataTask(with: r) { [weak self] _, _, _ in
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self?.refresh() }
@@ -193,8 +256,11 @@ final class Hub: ObservableObject {
 
     private func flush() {
         takeMoves()
-        guard !pending.isEmpty, let r = request("/phone/cmd", body: ["batch": pending]) else { return }
+        guard !pending.isEmpty else { return }
+        let batch: [String: Any] = ["batch": pending]
         pending = []
+        if deliver(batch) { return }
+        guard let r = request("/phone/cmd", body: batch) else { return }
         session.dataTask(with: r).resume()
     }
 }

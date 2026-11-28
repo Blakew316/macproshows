@@ -18,6 +18,8 @@ The phone:    GET  /phone/state  the Mac Pro's state, and whether it's there
 
 Runs under Apple's /usr/bin/python3 (3.9), standard library only, as a LaunchAgent (relay/install.sh).
 """
+import base64
+import hashlib
 import hmac
 import http.server
 import json
@@ -46,9 +48,41 @@ IPA_BUILD = os.path.join(os.path.dirname(IPA), "BUILD")
 SAVED = os.path.expanduser("~/Library/Application Support/macproshows-remote/library.json")
 
 cond = threading.Condition()
-queue = []          # commands waiting for the Mac Pro
+queue = []          # (when, command) waiting for the Mac Pro
 replies = {}        # reply id -> answer
-state = {"value": {}, "library": {"movies": [], "shows": []}, "seen": 0.0, "asked": 0.0}
+state = {"value": {}, "library": {"movies": [], "shows": []}, "seen": 0.0, "asked": 0.0, "version": 0, "stream": 0}
+
+# The pointer and keys go stale fast: a move or a click held up (the Mac Pro away, then back) is dropped, never
+# done late. Anything else waits longer.
+POINTER = {"move", "scroll", "click", "press", "release", "key", "type"}
+
+
+def push(cmds):
+    """Commands for the Mac Pro (with `cond` held)."""
+    now = time.time()
+    for c in cmds:
+        if isinstance(c, dict):
+            queue.append((now, c))
+    del queue[:-500]
+    cond.notify_all()
+
+
+def take():
+    """What's waiting and still fresh (with `cond` held)."""
+    now = time.time()
+    got = [c for t, c in queue if now - t < (2.5 if c.get("op") in POINTER else 20)]
+    del queue[:]
+    return got
+
+
+def online():
+    return time.time() - state["seen"] < ONLINE
+
+
+def changed():
+    """The Mac Pro's state or library changed: the phones' streams send it (with `cond` held)."""
+    state["version"] += 1
+    cond.notify_all()
 
 
 def load_library():
@@ -170,6 +204,114 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.raw(404, b"Not built yet.", "text/plain")
         return self.raw(404, b"Not here.", "text/plain")
 
+    # MARK: Streams
+
+    def mac_stream(self):
+        """The Mac Pro's commands as they come, one JSON line each, on one open answer (no asking again between
+        them, as /mac/wait needs). A line "{}" every ten seconds says the line's alive. A newer stream ends this one."""
+        with cond:
+            state["stream"] += 1
+            me = state["stream"]
+            state["seen"] = time.time()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/x-ndjson")
+        # (No sniffing: URLSession holds back the first bytes of an answer it means to sniff.)
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Transfer-Encoding", "chunked")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        try:
+            while True:
+                with cond:
+                    if state["stream"] != me:
+                        break
+                    if not queue:
+                        cond.wait(10)
+                    if state["stream"] != me:
+                        break
+                    got = take()
+                    state["seen"] = time.time()
+                data = ("".join(json.dumps(c) + "\n" for c in got) if got else "{}\n").encode()
+                self.wfile.write(b"%x\r\n%s\r\n" % (len(data), data))
+                self.wfile.flush()
+        except (OSError, ValueError):
+            pass
+        self.close_connection = True
+
+    def phone_ws(self):
+        """The phone's WebSocket: its commands in, the Mac Pro's state out as it changes (and every five seconds)."""
+        key = self.headers.get("Sec-WebSocket-Key", "")
+        if self.headers.get("Upgrade", "").lower() != "websocket" or not key:
+            return self.answer(400, {"error": "websocket only"})
+        accept = base64.b64encode(hashlib.sha1((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()).decode()
+        self.send_response(101)
+        self.send_header("Upgrade", "websocket")
+        self.send_header("Connection", "Upgrade")
+        self.send_header("Sec-WebSocket-Accept", accept)
+        self.end_headers()
+        self.wfile.flush()
+        self.close_connection = True
+        sock = self.connection
+        out = threading.Lock()
+        done = threading.Event()
+
+        def send(text, op=1):
+            data = text.encode() if isinstance(text, str) else text
+            head = bytes([0x80 | op])
+            n = len(data)
+            head += bytes([n]) if n < 126 else (bytes([126]) + n.to_bytes(2, "big") if n < 65536 else bytes([127]) + n.to_bytes(8, "big"))
+            with out:
+                sock.sendall(head + data)
+
+        def states():
+            seen = -1
+            try:
+                while not done.is_set():
+                    with cond:
+                        if state["version"] == seen:
+                            cond.wait(5)
+                        seen = state["version"]
+                        msg = json.dumps({"online": online(), "state": state["value"]})
+                    send(msg)
+            except OSError:
+                pass
+            done.set()
+
+        threading.Thread(target=states, daemon=True).start()
+        try:
+            while not done.is_set():
+                b1, b2 = self.rfile.read(1), self.rfile.read(1)
+                if not b1 or not b2:
+                    break
+                op = b1[0] & 0x0F
+                n = b2[0] & 0x7F
+                if n == 126:
+                    n = int.from_bytes(self.rfile.read(2), "big")
+                elif n == 127:
+                    n = int.from_bytes(self.rfile.read(8), "big")
+                if n > 1_000_000:
+                    break
+                mask = self.rfile.read(4) if b2[0] & 0x80 else b"\0\0\0\0"
+                payload = bytes(c ^ mask[i % 4] for i, c in enumerate(self.rfile.read(n)))
+                if op == 8:
+                    break
+                if op == 9:
+                    send(payload, 10)
+                    continue
+                if op != 1:
+                    continue
+                try:
+                    b = json.loads(payload.decode())
+                except ValueError:
+                    continue
+                with cond:
+                    push(b["batch"] if isinstance(b.get("batch"), list) else [b])
+        except (OSError, ValueError):
+            pass
+        done.set()
+        with cond:
+            cond.notify_all()
+
     def do_GET(self):
         if self.path.startswith("/install/"):
             return self.install(urlparse(self.path).path)
@@ -181,10 +323,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 state["seen"] = time.time()
                 if not queue:
                     cond.wait(WAIT)
-                got = queue[:]
-                del queue[:]
+                got = take()
                 state["seen"] = time.time()
             return self.answer(200, got)
+        if path == "/mac/stream":
+            return self.mac_stream()
+        if path == "/phone/ws":
+            return self.phone_ws()
         if path in ("/app/version", "/app/download"):
             log("asked for %s" % path)
             name = "version.json" if path.endswith("version") else "app.zip"
@@ -210,8 +355,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 # None here yet: the Mac Pro is asked for it (once a minute at most).
                 if not lib.get("movies") and not lib.get("shows") and time.time() - state["asked"] > 60:
                     state["asked"] = time.time()
-                    queue.append({"op": "sendLibrary"})
-                    cond.notify_all()
+                    push([{"op": "sendLibrary"}])
                 return self.answer(200, lib)
         self.answer(404, {})
 
@@ -224,10 +368,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
             with cond:
                 state["value"] = b
                 state["seen"] = time.time()
+                changed()
             return self.answer(200, {"ok": True})
         if path == "/mac/library":
             with cond:
                 state["library"] = b
+                changed()
             save_library(b)
             log("library: %d movies, %d shows" % (len(b.get("movies", [])), len(b.get("shows", []))))
             return self.answer(200, {"ok": True})
@@ -238,18 +384,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.answer(200, {"ok": True})
         if path == "/phone/cmd":
             with cond:
-                online = time.time() - state["seen"] < ONLINE
-                queue.extend(b["batch"] if isinstance(b.get("batch"), list) else [b])
-                del queue[:-500]  # never more than this waiting
-                cond.notify_all()
-            return self.answer(200, {"ok": True, "online": online})
+                push(b["batch"] if isinstance(b.get("batch"), list) else [b])
+                here = online()
+            return self.answer(200, {"ok": True, "online": here})
         if path == "/phone/ask":
             rid = uuid.uuid4().hex
             b["reply"] = rid
             deadline = time.time() + 15
             with cond:
-                queue.append(b)
-                cond.notify_all()
+                push([b])
                 while rid not in replies and time.time() < deadline:
                     cond.wait(deadline - time.time())
                 data = replies.pop(rid, None)
