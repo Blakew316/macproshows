@@ -101,6 +101,9 @@ final class DetailPage: Page {
     private var episodes: [Episode] = []
     private var season = 1
     private let play: (String, String, Double?) -> Void
+    /// Its height changed (a season picked, episodes in): the card around it lays out again.
+    var onResize: (() -> Void)?
+    var titleID: String { return item.id }
 
     /// [play]: the video, what to call it, and where to start (nil: where it was left off).
     init(_ t: Title, play: @escaping (String, String, Double?) -> Void) {
@@ -188,7 +191,7 @@ final class DetailPage: Page {
             addSubview(r)
             return r
         }
-        (window?.windowController as? MainWindow)?.relayout()
+        onResize?()
         needsLayout = true
     }
 

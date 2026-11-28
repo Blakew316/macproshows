@@ -25,6 +25,67 @@ final class Magnifier: NSView {
     }
 }
 
+/// A title's page in a card in the middle of the window, the page behind it dimmed. A click outside it, Esc or its
+/// close button puts it away.
+final class DetailCard: FlippedView {
+    let page: DetailPage
+    var onClose: (() -> Void)?
+    private let card = SolidView()
+    private let scroll = NSScrollView()
+    private let close = NSButton()
+
+    /// The card itself: clicks in it stay in it (not taken as a click outside).
+    final class SolidView: FlippedView { override func mouseDown(with event: NSEvent) {} }
+
+    init(_ page: DetailPage) {
+        self.page = page
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.backgroundColor = NSColor(calibratedWhite: 0, alpha: 0.6).cgColor
+        card.wantsLayer = true
+        card.layer?.cornerRadius = 14
+        card.layer?.masksToBounds = true
+        card.layer?.backgroundColor = Look.deep.cgColor
+        card.layer?.borderWidth = 1
+        card.layer?.borderColor = NSColor(calibratedWhite: 1, alpha: 0.12).cgColor
+        addSubview(card)
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.scrollerStyle = .overlay
+        scroll.automaticallyAdjustsContentInsets = false
+        scroll.documentView = page
+        card.addSubview(scroll)
+        close.isBordered = false
+        close.wantsLayer = true
+        close.layer?.cornerRadius = 16
+        close.layer?.backgroundColor = Look.deep.withAlphaComponent(0.7).cgColor
+        close.attributedTitle = NSAttributedString(string: "✕", attributes: [.foregroundColor: NSColor.white, .font: NSFont.systemFont(ofSize: 14, weight: .semibold)])
+        close.target = self
+        close.action = #selector(closeNow)
+        card.addSubview(close)
+        page.onResize = { [weak self] in self?.needsLayout = true }
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    @objc private func closeNow() { onClose?() }
+    override func mouseDown(with event: NSEvent) { onClose?() }
+    override var acceptsFirstResponder: Bool { return true }
+    override func cancelOperation(_ sender: Any?) { onClose?() }
+    override func keyDown(with event: NSEvent) { if event.keyCode == 53 { onClose?() } else { super.keyDown(with: event) } }
+
+    override func layout() {
+        super.layout()
+        let w = min(900, bounds.width - 80)
+        let h = min(bounds.height - 80, page.height(for: w))
+        card.frame = NSRect(x: ((bounds.width - w) / 2).rounded(), y: ((bounds.height - h) / 2).rounded(), width: w, height: h)
+        scroll.frame = card.bounds
+        page.frame = NSRect(x: 0, y: 0, width: scroll.contentSize.width, height: max(page.height(for: w), scroll.contentSize.height))
+        page.needsLayout = true
+        close.frame = NSRect(x: w - 48, y: 16, width: 32, height: 32)
+    }
+}
+
 /// The one window: the page, and floating over its top the Movies | TV Shows switch and the search box.
 final class MainWindow: NSWindowController, NSWindowDelegate, NSTextFieldDelegate {
     private let bar = PassThrough()
@@ -41,6 +102,7 @@ final class MainWindow: NSWindowController, NSWindowDelegate, NSTextFieldDelegat
     private var page: Page?
     private var stack: [Page] = []   // pages opened over a section, for Back
     private var player: PlayerWindow?
+    private var card: DetailCard?
     /// A film is open (the updater waits for it to close).
     var playing: Bool { return player != nil }
 
@@ -190,9 +252,29 @@ final class MainWindow: NSWindowController, NSWindowDelegate, NSTextFieldDelegat
     func checkSection(_ kind: String) { openSection(kind, keepScroll: false) }
     func checkSearch(_ q: String) { search.stringValue = q; searched() }
 
-    private func open(_ t: Title) {
-        if let p = page { stack.append(p) }
-        setPage(DetailPage(t, play: { [weak self] file, name, from in self?.play(file, name: name, titleID: t.id, from: from) }), showsBar: true)
+    /// A title's card over the page.
+    private func open(_ t: Title, animated: Bool = true) {
+        let old = card
+        let c = DetailCard(DetailPage(t, play: { [weak self] file, name, from in self?.play(file, name: name, titleID: t.id, from: from) }))
+        c.onClose = { [weak self] in self?.closeCard() }
+        guard let content = window?.contentView else { return }
+        c.frame = content.bounds
+        c.autoresizingMask = [.width, .height]
+        content.addSubview(c)
+        card = c
+        old?.removeFromSuperview()
+        window?.makeFirstResponder(c)
+        if animated && old == nil {
+            c.alphaValue = 0
+            NSAnimationContext.runAnimationGroup({ ctx in ctx.duration = 0.18; c.animator().alphaValue = 1 }, completionHandler: nil)
+        }
+    }
+
+    private func closeCard() {
+        guard let c = card else { return }
+        card = nil
+        NSAnimationContext.runAnimationGroup({ ctx in ctx.duration = 0.15; c.animator().alphaValue = 0 },
+                                             completionHandler: { c.removeFromSuperview() })
     }
 
     /// Play from the banner: a film straight away, a show's page (to pick the episode).
@@ -268,10 +350,9 @@ final class MainWindow: NSWindowController, NSWindowDelegate, NSTextFieldDelegat
             self?.player = nil
             // Continue Watching and the bars show where it got to.
             if let self = self {
-                if self.stack.isEmpty { self.openSection(self.kind, keepScroll: true) }
-                else if let t = Library.shared.title(titleID) {
-                    self.setPage(DetailPage(t, play: { [weak self] f, n, s in self?.play(f, name: n, titleID: t.id, from: s) }), showsBar: true)
-                }
+                if let s = self.page as? SearchPage { self.setPage(SearchPage(s.query, open: { [weak self] t in self?.open(t) }), showsBar: true) }
+                else { self.openSection(self.kind, keepScroll: true) }
+                if let c = self.card, let t = Library.shared.title(c.page.titleID) { self.open(t, animated: false) }
             }
         }
         player = p
