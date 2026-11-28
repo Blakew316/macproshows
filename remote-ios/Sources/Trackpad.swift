@@ -15,16 +15,6 @@ struct TrackpadView: View {
                 StatusChip()
                 Spacer()
             }
-            if hub.state.pointer == false && hub.online {
-                HStack(alignment: .top, spacing: 12) {
-                    Image(systemName: "hand.raised.fill").foregroundStyle(Look.ice)
-                    Text("Allow Woodruff Watch on the Mac Pro: System Preferences, Security & Privacy, Accessibility.")
-                        .font(.footnote)
-                }
-                .padding(14)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .glassEffect(.regular, in: .rect(cornerRadius: 18))
-            }
             // A Magic Trackpad in space black: a matte face, a soft sheen at the top, a fine edge.
             ZStack {
                 RoundedRectangle(cornerRadius: 26, style: .continuous)
