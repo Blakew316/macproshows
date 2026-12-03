@@ -19,7 +19,9 @@ struct WoodruffRemoteApp: App {
                 }
                 .onAppear { keyboard.hub = hub; hub.start() }
                 .onChange(of: hub.state.typing) { _, box in keyboard.update(box) }
-                .onChange(of: hub.online && hub.state.locked == true) { _, locked in keyboard.locked(locked) }
+                // (The lock alone, not whether the Mac Pro is reached just now: a line that comes and goes mustn't
+                // bring the password panel back each time.)
+                .onChange(of: hub.state.locked == true) { _, locked in keyboard.locked(locked) }
         }
     }
 }
