@@ -79,6 +79,27 @@ func helperTests() {
         }
     }
 
+    test("Helper: what the phone stops speaking of is let go, and what it still names is kept") {
+        withHelper { helper, line in
+            var held = Commands.Held()
+            let first: [[String: Any]] = [["op": "mods", "mods": ["command"]], Holding.press]
+            for c in first { held.note(c, at: 0); check(line.send(Commands.lines(c))) }
+            // Command is said again each second; the button isn't (its let-go was lost on the way).
+            for second in 1...5 { held.note(["op": "mods", "mods": ["command"]], at: Double(second)) }
+            var gone = held.lapsed(at: 5.5)
+            check(line.send(Commands.letGo(buttons: gone.buttons, mods: gone.mods)), "sent")
+            var want = ["key 55 1 100000", "button 0 1 1 100000", "button 0 0 1 100000"]
+            check(wait(2) { helper.did.count >= want.count }, "the button let go")
+            equal(helper.did, want)
+            // Then Command goes unsaid as well.
+            gone = held.lapsed(at: 20)
+            check(line.send(Commands.letGo(buttons: gone.buttons, mods: gone.mods)), "sent")
+            want.append("key 55 0 0")
+            check(wait(2) { helper.did.count >= want.count }, "Command let go")
+            equal(helper.did, want)
+        }
+    }
+
     test("Helper: it tells of the text box with the focus") {
         withHelper(box: ("Search", "héllo")) { _, line in
             let box = Commands.Field(label: "Search", text: "héllo", secure: false)

@@ -98,16 +98,77 @@ func commandsTests() {
     test("Commands: what's left held") {
         var held = Commands.Held()
         check(!held.any)
-        held.note(["op": "press"]); check(held.any, "a button")
-        held.note(["op": "mods", "mods": [String]()]); check(held.any, "still the button")
-        held.note(["op": "press", "button": 1])
-        held.note(["op": "release"]); check(held.any, "the other button")
-        held.note(["op": "release", "button": 1]); check(!held.any)
-        held.note(["op": "mods", "mods": ["command"]]); check(held.any, "a modifier")
-        held.note(["op": "move", "dx": 1]); check(held.any, "moving lets go of nothing")
-        held.note(["op": "mods"]); check(!held.any)
-        held.note(["op": "press"]); held.note(["op": "mods", "mods": ["shift"]])
+        held.note(["op": "press"], at: 0); check(held.any, "a button")
+        held.note(["op": "mods", "mods": [String]()], at: 0); check(held.any, "still the button")
+        held.note(["op": "press", "button": 1], at: 0)
+        held.note(["op": "release"], at: 0); check(held.any, "the other button")
+        held.note(["op": "release", "button": 1], at: 0); check(!held.any)
+        held.note(["op": "mods", "mods": ["command"]], at: 0); check(held.any, "a modifier")
+        equal(held.mods, Keys.command, "and which")
+        held.note(["op": "move", "dx": 1], at: 0); check(held.any, "moving lets go of nothing")
+        held.note(["op": "mods"], at: 0); check(!held.any)
+        held.note(["op": "press"], at: 0); held.note(["op": "mods", "mods": ["shift"]], at: 0)
         held.clear(); check(!held.any, "everything let go")
+        equal(held.mods, 0)
+    }
+
+    test("Commands: what the phone stops saying it holds is let go, the button and the modifiers each by its own count") {
+        var held = Commands.Held()
+        held.note(["op": "press", "renewed": true], at: 0)
+        held.note(["op": "mods", "mods": ["command"]], at: 0)
+        // Said each second, nothing lapses, however long.
+        for second in 1...20 {
+            held.note(["op": "mods", "mods": ["command"]], at: Double(second))
+            held.note(["op": "hold"], at: Double(second))
+            let gone = held.lapsed(at: Double(second) + 0.5)
+            check(!gone.buttons && !gone.mods, "said at \(second)")
+        }
+        // The phone let go of the button and its word was lost: it goes on about Command, and moves the pointer.
+        for second in 21...24 {
+            held.note(["op": "mods", "mods": ["command"]], at: Double(second))
+            held.note(["op": "move", "dx": 1], at: Double(second))
+        }
+        var gone = held.lapsed(at: 20 + Commands.Held.lease + 0.5)
+        check(gone.buttons && !gone.mods, "the button, unsaid, is let go; Command, still said, isn't")
+        check(held.any, "Command is still held")
+        gone = held.lapsed(at: 24.5)
+        check(!gone.buttons && !gone.mods, "and the button is let go only once")
+        // Then Command too goes unsaid, while the pointer still moves.
+        held.note(["op": "move", "dx": 1], at: 28)
+        gone = held.lapsed(at: 24 + Commands.Held.lease + 0.5)
+        check(!gone.buttons && gone.mods, "Command is let go")
+        check(!held.any)
+        equal(held.mods, 0)
+    }
+
+    test("Commands: a phone before this one never promised to say it holds the button, so any word from it keeps the button held") {
+        var held = Commands.Held()
+        held.note(["op": "press"], at: 0)
+        for second in 1...20 { held.note(["op": "move", "dx": 1], at: Double(second)) }
+        check(!held.lapsed(at: 20.5).buttons, "a long drag")
+        check(held.lapsed(at: 20 + Commands.Held.lease + 0.5).buttons, "then nothing at all from it")
+        // And the press after, from a phone that does promise, is counted by its own word again.
+        held.note(["op": "press", "renewed": true], at: 100)
+        held.note(["op": "move", "dx": 1], at: 100 + Commands.Held.lease)
+        check(held.lapsed(at: 100 + Commands.Held.lease + 0.5).buttons, "moving alone doesn't keep it")
+    }
+
+    test("Commands: the helper's lines that let go of the buttons, the modifier keys, or both") {
+        equal(Commands.letGo(buttons: true, mods: false), ["press 0 0", "press 1 0", "press 2 0"])
+        equal(Commands.letGo(buttons: false, mods: true), ["mods 0"])
+        equal(Commands.letGo(buttons: true, mods: true), ["press 0 0", "press 1 0", "press 2 0", "mods 0"])
+        equal(Commands.letGo(buttons: false, mods: false), [])
+    }
+
+    test("Commands: a button pressed is held for as long as the phone says so, and no longer") {
+        var held = Commands.Held()
+        held.note(["op": "press"], at: 100)
+        check(!held.lapsed(at: 100 + Commands.Held.lease).buttons, "within its time")
+        check(held.lapsed(at: 100 + Commands.Held.lease + 0.1).buttons, "past it")
+        held.note(["op": "press"], at: 200)
+        held.note(["op": "release"], at: 201)
+        let gone = held.lapsed(at: 300)
+        check(!gone.buttons && !gone.mods, "what was let go in the ordinary way has nothing left to lapse")
     }
 
     test("Commands: unlocking clears the box, types the password, then Return") {
@@ -153,6 +214,34 @@ func commandsTests() {
         check(ending("escape", ["option", "command"]) == nil)
         check(Commands.ending(["op": "type", "text": "q"]) == nil)
         check(Commands.ending([:]) == nil)
+    }
+
+    test("Commands: the keys that end the app, struck or typed with what's already held on the Mac") {
+        // (The helper strikes every key with the modifiers held, whatever the command itself says.)
+        equal(Commands.ending(["op": "key", "key": "q"], held: Keys.command), .quit)
+        equal(Commands.ending(["op": "key", "key": "q", "mods": ["shift"]], held: Keys.command), .logOut)
+        equal(Commands.ending(["op": "key", "key": "w", "mods": [String]()], held: Keys.command | Keys.option), .close)
+        check(Commands.ending(["op": "key", "key": "q", "mods": ["command"]], held: Keys.control) == nil, "Control held makes it the lock")
+        check(Commands.ending(["op": "key", "key": "q"], held: Keys.shift) == nil, "Shift alone is a capital")
+        // Typed text is keys struck too.
+        equal(Commands.ending(["op": "type", "text": "q"], held: Keys.command), .quit)
+        equal(Commands.ending(["op": "type", "text": "Q"], held: Keys.command), .logOut, "a capital brings Shift:")
+        equal(Commands.ending(["op": "type", "text": "hello w"], held: Keys.command), .close)
+        equal(Commands.ending(["op": "type", "text": "wqQ"], held: Keys.command), .logOut, "the worst of what's in it:")
+        equal(Commands.ending(["op": "type", "text": "wq"], held: Keys.command), .quit)
+        check(Commands.ending(["op": "type", "text": "hello"], held: Keys.command) == nil)
+        check(Commands.ending(["op": "type", "text": "quit"], held: 0) == nil, "nothing held: only letters")
+        check(Commands.ending(["op": "type", "text": "q"], held: Keys.command | Keys.control) == nil)
+        check(Commands.ending(["op": "move", "dx": 1], held: Keys.command) == nil)
+    }
+
+    test("Commands: what's done with a key that ends something, with Woodruff Watch in front or not") {
+        equal(Commands.fate(.logOut, front: true), .kept)
+        equal(Commands.fate(.logOut, front: false), .kept, "logging out ends Woodruff Watch wherever it is")
+        equal(Commands.fate(.quit, front: true), .kept)
+        equal(Commands.fate(.quit, front: false), .passed, "another app may be quit")
+        equal(Commands.fate(.close, front: true), .closesFilm, "never its own window, whichever of its windows is in front")
+        equal(Commands.fate(.close, front: false), .passed, "another app's window may be closed")
     }
 
     test("Commands: what the helper says of itself and the text box with the focus") {

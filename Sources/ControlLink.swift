@@ -46,6 +46,10 @@ enum ControlLink {
 
     private static let guarding = NSLock()
     private static var known = Seen()
+    /// The modifier keys the phone has left held, as flags, and how many of its commands naming them have come
+    /// but not had their turn on `queue` yet. Both under `guarding`.
+    private static var keyed: UInt = 0
+    private static var waiting = 0
     // On `queue`:
     private static var held = Commands.Held()
     private static var lastCommand = 0.0
@@ -63,12 +67,26 @@ enum ControlLink {
         return known
     }
 
+    /// The modifier keys the phone has left held on this Mac, as flags: every key it strikes is struck with them
+    /// too, whatever the command for that key says. Known as soon as the phone's word of them arrives, so the
+    /// command that comes after it can be judged by it (Remote.swift).
+    static var holding: UInt {
+        guarding.lock(); defer { guarding.unlock() }
+        return keyed
+    }
+
     private static func clock() -> Double { return ProcessInfo.processInfo.systemUptime }
 
     /// Put in place (when this build's differs from the one there), started, and looked at each second from now.
     static func start() {
         looking.async {
             install()
+            // A helper the app before this one left running (an update, a restart) may still hold what that
+            // one's phone held, which this one knows nothing of. It starts with nothing held.
+            queue.async {
+                commands.send(["reset"])
+                if FileManager.default.fileExists(atPath: before.path) { old.send(["press 0"]) }
+            }
             restarted = clock()
             eager = clock() + 600
             let t = DispatchSource.makeTimerSource(queue: looking)
@@ -89,8 +107,19 @@ enum ControlLink {
         let way = Commands.route(c, trusted: now.trusted, old: now.old)
         let asked = clock()
         let op = c["op"] as? String ?? ""
+        if op == "mods" {
+            guarding.lock()
+            keyed = Keys.flags(c["mods"])
+            waiting += 1
+            guarding.unlock()
+        }
         queue.async {
-            held.note(c)
+            held.note(c, at: clock())
+            if op == "mods" {
+                guarding.lock()
+                waiting -= 1
+                guarding.unlock()
+            }
             lastCommand = clock()
             if clock() - asked > 1, op != "release", op != "mods" { return }
             (way.old ? old : commands).send(way.lines)
@@ -118,6 +147,7 @@ enum ControlLink {
         queue.async {
             let line = viaOld ? old : commands
             held.clear()
+            released()
             lastCommand = clock()
             line.send((viaOld ? ["press 0"] : ["reset"]) + ["move 1 0", "move -1 0"])
             Thread.sleep(forTimeInterval: 1)
@@ -236,16 +266,27 @@ enum ControlLink {
         UserDefaults.standard.removeObject(forKey: "pointer.trusted")
     }
 
-    /// A button or a modifier key the phone left held and has said nothing of for five seconds is let go: the
-    /// phone has gone (out of range, its app closed) and would leave the Mac dragging, or every key a shortcut.
-    /// A phone that means to go on holding says so each second ({"op": "hold"}).
+    /// What the phone has stopped saying it holds is let go (Commands.Held says what, and after how long): the
+    /// phone has gone (out of range, its app closed), or its word that it let go was lost on the way, and the
+    /// Mac would be left dragging, or with every key a shortcut. A phone that means to go on holding says so each
+    /// second, the button ({"op": "hold"}) and the modifier keys ({"op": "mods"}) each by itself.
     private static func letGo() {
         queue.async {
-            guard held.any, clock() - lastCommand > 5 else { return }
-            held.clear()
-            Log.note("the phone went away holding something; let go")
-            commands.send(["reset"])
-            if seen.old { old.send(["press 0"]) }
+            let gone = held.lapsed(at: clock())
+            guard gone.buttons || gone.mods else { return }
+            if gone.mods { released() }
+            let what = [gone.buttons ? "the button" : nil, gone.mods ? "the modifier keys" : nil].compactMap { $0 }
+            Log.note("the phone stopped saying it holds \(what.joined(separator: " and ")); let go")
+            commands.send(Commands.letGo(buttons: gone.buttons, mods: gone.mods))
+            if gone.buttons, seen.old { old.send(["press 0"]) }
         }
+    }
+
+    /// The modifier keys were let go here (on `queue`), by no command of the phone's. `holding` says so, unless
+    /// a command naming them is on its way to `queue`: that one is newer, and what it says stands.
+    private static func released() {
+        guarding.lock()
+        if waiting == 0 { keyed = 0 }
+        guarding.unlock()
     }
 }

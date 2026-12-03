@@ -3,7 +3,7 @@
 # That's the line between the phone and the Mac Pro (Shared/) and the parts of the two apps that only work things
 # out (PURE, below). The Mac Pro's: its key names, the phone's commands as the helper's lines, its line to the
 # helper, its reading of its network. The iPhone's: what it reads of the Mac Pro's state, its Mac keys and
-# modifiers, how it judges its lines, when it asks for the Mac Pro's password.
+# modifiers, how it judges its lines, when it asks for the Mac Pro's password, what it says of what it holds there.
 # On the Mac Studio it uses Xcode's Swift; anywhere else, the swiftc on the PATH. `Tests/run.sh Wire` runs only the
 # tests with "Wire" in their names.
 set -e
@@ -14,7 +14,7 @@ trap 'rm -rf "$OUT"' EXIT
 if command -v xcrun >/dev/null 2>&1; then SWIFTC="xcrun swiftc"; else SWIFTC=swiftc; fi
 PURE="Sources/Keys.swift Sources/Commands.swift Sources/Lan.swift Sources/HelperLine.swift"
 PURE="$PURE remote-ios/Sources/Models.swift remote-ios/Sources/MacKeys.swift remote-ios/Sources/Route.swift"
-PURE="$PURE remote-ios/Sources/PasswordOffer.swift"
+PURE="$PURE remote-ios/Sources/PasswordOffer.swift remote-ios/Sources/Holding.swift"
 $SWIFTC -swift-version 5 -O -o "$OUT/tests" Shared/*.swift $PURE Tests/*.swift
 # The helper itself with a stand-in for the Mac (control/tests/serve.c), for the tests of the app and it together.
 if command -v "${CC:-cc}" >/dev/null 2>&1; then

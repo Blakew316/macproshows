@@ -1,10 +1,10 @@
 import Foundation
 
 // The iPhone app's side of things, where it needs no iPhone to check (remote-ios/Sources/Models.swift, MacKeys.swift,
-// Route.swift and PasswordOffer.swift): what it reads of the Mac Pro's state, its modifier keys, the keys on its Mac
-// rows, how it judges its lines, and when it asks for the Mac Pro's password. The keys and commands it sends are put
-// through the Mac Pro's own reading of them (Sources/Commands.swift), so the two apps can't come to mean different
-// things by a name.
+// Route.swift, PasswordOffer.swift and Holding.swift): what it reads of the Mac Pro's state, its modifier keys, the
+// keys on its Mac rows, how it judges its lines, when it asks for the Mac Pro's password, and what it says of what
+// it holds down there. The keys and commands it sends are put through the Mac Pro's own reading of them
+// (Sources/Commands.swift), so the two apps can't come to mean different things by a name.
 
 func phoneTests() {
     test("Phone: it reads the state the Mac Pro sends") {
@@ -247,5 +247,47 @@ func phoneTests() {
         equal(lines("", " ", ["command"]), ["key 49 100000"])
         equal(lines("ab", "a", ["command"]), ["key 51 100000"], "and Delete goes with it too:")
         equal(lines("", "é", ["command"]), [], "a letter no key types is no shortcut")
+    }
+
+    test("Holding: each second the phone says the modifier keys it holds, and that the button is down, each by itself") {
+        let both = Holding.said(pressed: true, mods: ["command", "shift"])
+        equal(both.count, 2)
+        equal(both.first?["op"] as? String, "mods")
+        equal(both.first?["mods"] as? [String], ["command", "shift"])
+        equal(both.last?["op"] as? String, "hold")
+        equal(Holding.said(pressed: true, mods: []).map { $0["op"] as? String }, ["hold"])
+        equal(Holding.said(pressed: false, mods: ["option"]).map { $0["op"] as? String }, ["mods"])
+        equal(Holding.said(pressed: false, mods: []).count, 0, "nothing held, nothing said")
+    }
+
+    test("Holding: a drag with Command held lasts on the Mac Pro for as long as the phone says both, and no longer") {
+        var held = Commands.Held()
+        held.note(["op": "mods", "mods": ["command"]], at: 0)
+        held.note(Holding.press, at: 0)
+        for second in 1...30 {
+            for word in Holding.said(pressed: true, mods: ["command"]) { held.note(word, at: Double(second)) }
+            let gone = held.lapsed(at: Double(second) + 0.9)
+            check(!gone.buttons && !gone.mods, "second \(second)")
+        }
+        // The finger lifts, and the phone's word of it is lost on the way: Command is still said, and the pointer moves.
+        for second in 31...40 {
+            for word in Holding.said(pressed: false, mods: ["command"]) { held.note(word, at: Double(second)) }
+            held.note(["op": "move", "dx": 2], at: Double(second))
+        }
+        var gone = held.lapsed(at: 40.5)
+        check(gone.buttons, "the Mac Pro lets go of the button by itself")
+        check(!gone.mods, "and keeps Command")
+        // Then Command is let go, and that word is lost too.
+        for second in 41...50 { held.note(["op": "move", "dx": 2], at: Double(second)) }
+        gone = held.lapsed(at: 50.5)
+        check(gone.mods && !gone.buttons, "Command goes the same way")
+        check(!held.any)
+    }
+
+    test("Holding: the last finger lifting lets go of a drag, also one a second finger joined to scroll") {
+        equal(Holding.lift(dragging: true, scrolled: false), Holding.Lift(release: true, flick: false, tap: false))
+        equal(Holding.lift(dragging: true, scrolled: true), Holding.Lift(release: true, flick: true, tap: false))
+        equal(Holding.lift(dragging: false, scrolled: true), Holding.Lift(release: false, flick: true, tap: false))
+        equal(Holding.lift(dragging: false, scrolled: false), Holding.Lift(release: false, flick: false, tap: true))
     }
 }

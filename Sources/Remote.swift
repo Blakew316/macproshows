@@ -29,10 +29,8 @@ enum Remote {
     /// `guarding`: the phone's commands arrive on threads of their own.
     private static var dark = false
     private static var stirred = 0.0
-    /// Woodruff Watch itself is the app in front, and its own window (no film) is what Command-W would close.
-    /// Also under `guarding`.
+    /// Woodruff Watch itself is the app in front. Also under `guarding`.
     private static var front = false
-    private static var frontOwn = false
     /// Word to the phones connected directly, in order and off the main thread: a phone that has stopped
     /// listening is waited on a moment.
     private static let telling = DispatchQueue(label: "remote tell")
@@ -269,9 +267,16 @@ enum Remote {
             if let phone = c["ws"] as? String { post("/mac/pong", ["ws": phone, "t": c["t"] ?? 0]) }
             return
         }
-        if let ending = Commands.ending(c), refused(ending) {
-            Log.note("a key from the phone wasn't passed on (\(ending)): it would end Woodruff Watch, and the phone's way to this Mac")
-            return
+        if let ending = Commands.ending(c, held: ControlLink.holding) {
+            switch Commands.fate(ending, front: inFront) {
+            case .passed: break
+            case .kept:
+                Log.note("a key from the phone wasn't passed on (\(ending)): it would end Woodruff Watch, and the phone's way to this Mac")
+                return
+            case .closesFilm:
+                DispatchQueue.main.async { main?.remoteClosePlayer() }
+                return
+            }
         }
         if Commands.stirs(c) { stir() }
         if Commands.direct(c) {
@@ -281,28 +286,20 @@ enum Remote {
         }
     }
 
-    /// Whether Woodruff Watch is in front, and whether its own window is: looked at each second and when it comes
-    /// forward or goes back (on the main thread).
+    /// Whether Woodruff Watch is the app in front: looked at each second and when it comes forward or goes back
+    /// (on the main thread).
     private static func lookFront() {
         let active = NSApp.isActive
-        let own = active && main?.playerWindow == nil
         guarding.lock()
         front = active
-        frontOwn = own
         guarding.unlock()
     }
 
-    /// Whether a key that ends something is kept from this Mac. The phone is its only keyboard and mouse: once
-    /// Woodruff Watch has quit, or the Mac has logged out, nothing is left to bring it back with. Logging out is
-    /// never passed on; Command-Q and Command-W only when they'd land on Woodruff Watch itself (closing its window
-    /// quits it; a film's window may be closed).
-    private static func refused(_ ending: Commands.Ending) -> Bool {
+    /// The same, for the threads the phone's commands arrive on: what's done with a key that would end Woodruff
+    /// Watch turns on it (Commands.fate).
+    private static var inFront: Bool {
         guarding.lock(); defer { guarding.unlock() }
-        switch ending {
-        case .logOut: return true
-        case .quit: return front
-        case .close: return frontOwn
-        }
+        return front
     }
 
     /// The phone touched the pointer or a key: a display that's dark is lit, as a mouse would light it (what the

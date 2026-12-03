@@ -8,7 +8,8 @@ import Foundation
 /// A command is the phone's JSON, read into a dictionary: {"op": "move", "dx": 3, "dy": -1}, {"op": "click",
 /// "right": true, "count": 2}, {"op": "press"/"release", "button": 0}, {"op": "scroll", ...}, {"op": "key",
 /// "key": "c", "mods": ["command"]}, {"op": "type", "text": "hello"}, {"op": "mods", "mods": ["shift"]} (held
-/// until changed), {"op": "hold"} (the phone saying it still holds something).
+/// until changed, and said again each second while any is), {"op": "hold"} (the phone saying, each second, that
+/// it still holds the button: a press with "renewed": true promises it will).
 ///
 /// Nothing here needs a Mac: Tests/CommandsTests.swift runs anywhere.
 enum Commands {
@@ -25,26 +26,60 @@ enum Commands {
         var box: Field?
     }
 
-    /// The buttons and modifier keys the phone's commands have left held, so they can be let go if the phone
-    /// goes away holding them.
+    /// The buttons and modifier keys the phone's commands have left held, and when the phone last said so. What
+    /// it stops saying it holds is let go: the phone may have gone, or its word that it let go was lost on the
+    /// way. A button and the modifier keys are counted each by itself, so that going on about the one doesn't
+    /// keep the other.
     struct Held {
+        /// How long a button, or the modifier keys, stay held with no word from the phone that they still are.
+        /// It says so each second.
+        static let lease = 5.0
         private var buttons = 0
-        private var mods = false
-        var any: Bool { return buttons != 0 || mods }
+        /// The modifier keys held, as flags.
+        private(set) var mods: UInt = 0
+        /// The phone promised, on its press, to say each second that the button is still held ("renewed").
+        private var renewed = false
+        /// When it last said the button was held, and when which modifier keys.
+        private var pressed = 0.0
+        private var keyed = 0.0
+        var any: Bool { return buttons != 0 || mods != 0 }
 
-        mutating func note(_ c: [String: Any]) {
+        /// Takes note of [c], which came at [now] (seconds, by a clock that only goes forward).
+        mutating func note(_ c: [String: Any], at now: Double) {
             switch c["op"] as? String ?? "" {
-            case "press": buttons |= 1 << button(c)
+            case "press":
+                buttons |= 1 << button(c)
+                renewed = c["renewed"] as? Bool == true
+                pressed = now
             case "release": buttons &= ~(1 << button(c))
-            case "mods": mods = Keys.flags(c["mods"]) != 0
+            case "hold": pressed = now
+            case "mods":
+                mods = Keys.flags(c["mods"])
+                keyed = now
             default: break
             }
+            // (The phone before this one doesn't say "hold" for a button held together with a modifier key, and
+            // the one before that never says it: for those any word at all keeps the button held, as it did.)
+            if !renewed { pressed = now }
+        }
+
+        /// What the phone has stopped saying it holds, as of [now]. It's forgotten here: the caller lets go of it.
+        mutating func lapsed(at now: Double) -> (buttons: Bool, mods: Bool) {
+            let gone = (buttons: buttons != 0 && now - pressed > Held.lease, mods: mods != 0 && now - keyed > Held.lease)
+            if gone.buttons { buttons = 0 }
+            if gone.mods { mods = 0 }
+            return gone
         }
 
         mutating func clear() {
             buttons = 0
-            mods = false
+            mods = 0
         }
+    }
+
+    /// The helper's lines that let go of every button, of the modifier keys, or of both.
+    static func letGo(buttons: Bool, mods: Bool) -> [String] {
+        return (buttons ? (0...2).map { "press \($0) 0" } : []) + (mods ? ["mods 0"] : [])
     }
 
     /// The keys that are Woodruff Watch's own to carry out, not the helper's: what plays and how loud are its
@@ -71,16 +106,53 @@ enum Commands {
         case logOut
     }
 
-    /// What [c] would end, were it struck; nil for every other command.
-    static func ending(_ c: [String: Any]) -> Ending? {
-        guard c["op"] as? String == "key", let name = c["key"] as? String, name.count == 1 else { return nil }
-        let flags = with(name, Keys.flags(c["mods"]))
+    /// What [c] would end, were it carried out with the modifier keys in [held] already down on this Mac (the
+    /// helper strikes every key with those as well as the command's own); nil for every other command. Text
+    /// typed is keys struck too: the worst of what's in it.
+    static func ending(_ c: [String: Any], held: UInt = 0) -> Ending? {
+        switch c["op"] as? String ?? "" {
+        case "key":
+            guard let name = c["key"] as? String, name.count == 1 else { return nil }
+            return ending(name, Keys.flags(c["mods"]) | held)
+        case "type":
+            let all = (c["text"] as? String ?? "").map { ending(String($0), held) }
+            return [Ending.logOut, .quit, .close].first { all.contains($0) }
+        default: return nil
+        }
+    }
+
+    /// What the one character [name] ends, struck with [flags] (and with Shift, when it takes it).
+    private static func ending(_ name: String, _ flags: UInt) -> Ending? {
+        let flags = with(name, flags)
         // (Control-Command-Q locks the screen, which the phone can undo.)
         guard flags & Keys.command != 0, flags & Keys.control == 0 else { return nil }
         switch name.lowercased() {
         case "q": return flags & Keys.shift != 0 ? .logOut : .quit
         case "w": return .close
         default: return nil
+        }
+    }
+
+    /// What's done with a key that ends something.
+    enum Fate: Equatable {
+        /// Passed on to this Mac, as any other key.
+        case passed
+        /// Kept from it.
+        case kept
+        /// Kept from it, and Woodruff Watch closes the film it's showing (if any) by itself: never its own window.
+        case closesFilm
+    }
+
+    /// What's done with [ending], with Woodruff Watch the app in front ([front]) or another. The phone is this
+    /// Mac's only keyboard and mouse: once Woodruff Watch has quit, or the Mac has logged out, nothing is left
+    /// to bring it back with. So logging out is never passed on, nor Command-Q and Command-W to Woodruff Watch
+    /// itself (closing its own window quits it). Command-W there closes a film instead, which is all it's wanted
+    /// for. Which of its two windows is in front isn't asked: the answer may be a moment old, and wrong.
+    static func fate(_ ending: Ending, front: Bool) -> Fate {
+        switch ending {
+        case .logOut: return .kept
+        case .quit: return front ? .kept : .passed
+        case .close: return front ? .closesFilm : .passed
         }
     }
 

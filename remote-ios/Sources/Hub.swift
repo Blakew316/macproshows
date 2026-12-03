@@ -43,7 +43,8 @@ final class Hub: ObservableObject {
 
     /// What becomes of a command that neither line can take.
     private enum Otherwise {
-        /// Nothing: it's only worth saying down a line (the word that something is still held).
+        /// Nothing: it's only worth saying down a line (what's let go as the app leaves the screen, which the
+        /// Mac Pro lets go of by itself a few seconds on).
         case drop
         /// A request to the meeting point.
         case post
@@ -140,9 +141,11 @@ final class Hub: ObservableObject {
     /// Each second while the app is in front.
     private func tick() {
         meeting?.tick()
-        // The Mac Pro lets go of what the phone stops speaking of (the phone may have gone): what's held is said
-        // again each second.
-        if !held.isEmpty { deliver(["op": "mods", "mods": held], .drop) } else if pressed { deliver(["op": "hold"], .drop) }
+        // The Mac Pro lets go of what the phone stops speaking of (the phone may have gone, or its word that it
+        // let go was lost): what's held is said again each second, the button and the modifier keys each by itself.
+        // By request when neither line is up: the moves and keys go that way then, and what they're done with
+        // must stay held for them.
+        for word in Holding.said(pressed: pressed, mods: held) { deliver(word, .post) }
         // The state is asked for only while neither line is bringing it.
         if !directUp, meeting?.live != true { refresh() }
         report()

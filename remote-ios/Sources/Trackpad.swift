@@ -182,7 +182,7 @@ final class TrackpadUIView: UIView {
                 self.dragging = true
                 self.heavy.impactOccurred(intensity: 0.9)
                 self.pulse(true)
-                self.hub.pointer(["op": "press"])
+                self.hub.pointer(Holding.press)
             }
         }
         mostFingers = max(mostFingers, fingers)
@@ -220,8 +220,15 @@ final class TrackpadUIView: UIView {
         fingers = left
         if left > 0 { last = centre(event); return }
         holdTimer?.invalidate()
+        let lift = Holding.lift(dragging: dragging, scrolled: wasScrolling)
+        // The button held for a drag is let go, whatever the fingers did meanwhile (a second one joining scrolls).
+        if lift.release {
+            dragging = false
+            soft.impactOccurred()
+            hub.pointer(["op": "release"])
+        }
         // A flick: it keeps scrolling and slows, unless the fingers had stopped before lifting.
-        if wasScrolling {
+        if lift.flick {
             wasScrolling = false
             if Date().timeIntervalSince(lastMove) < 0.06, hypot(velocity.dx, velocity.dy) > 300 {
                 let link = CADisplayLink(target: self, selector: #selector(glideStep(_:)))
@@ -230,16 +237,9 @@ final class TrackpadUIView: UIView {
             } else {
                 velocity = .zero
             }
-            return
-        }
-        if dragging {
-            dragging = false
-            soft.impactOccurred()
-            hub.pointer(["op": "release"])
-            return
         }
         let quick = Date().timeIntervalSince(began) < 0.3 && travelled < 10
-        guard quick else { return }
+        guard lift.tap, quick else { return }
         if mostFingers >= 2 {
             heavy.impactOccurred(intensity: 0.8)
             hub.pointer(["op": "click", "right": true])
