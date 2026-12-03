@@ -44,6 +44,7 @@ struct SettingsView: View {
             .padding(.bottom, 40)
         }
         .background(Color.black)
+        .overlay(alignment: .top) { TopStrip() }
         .sheet(isPresented: $showing) {
             MacProSheet(reach: reach).environmentObject(hub).environmentObject(keyboard)
         }

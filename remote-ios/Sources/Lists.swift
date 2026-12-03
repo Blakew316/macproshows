@@ -1,7 +1,17 @@
 import SwiftUI
 
 // What the Commands and Settings pages' lists are made of: a heading, the ground a group of lines stands on, the
-// rule between two lines, and how a line answers a finger. Both pages draw with these, so they read as one.
+// rule between two lines, how a line answers a finger, and what covers the top of the screen as they scroll. Both
+// pages draw with these, so they read as one.
+
+/// The page's own black over the top of the screen, where the clock and the battery are. A page's lines scroll up
+/// through there otherwise, and neither they nor the clock can be read. Laid over the top of a page that scrolls.
+struct TopStrip: View {
+    var body: some View {
+        // (No height of its own on the page: it only reaches up from the page's top edge to the screen's.)
+        Color.black.ignoresSafeArea(edges: .top).frame(height: 0)
+    }
+}
 
 /// The heading over a part of a page: small, grey, in capitals.
 struct ListHeading: View {

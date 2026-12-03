@@ -41,6 +41,7 @@ struct CommandsView: View {
             }
         }
         .background(Color.black)
+        .overlay(alignment: .top) { TopStrip() }
     }
 
     /// What the search finds of the list: all of it, when nothing's searched for.
