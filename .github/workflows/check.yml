@@ -42,12 +42,4 @@ jobs:
       - name: Woodruff Watch, for the Mac Pro (Intel, macOS 10.13)
         run: ./build.sh
       - name: Woodruff Remote, for the iPhone (for the simulator, unsigned)
-        run: |
-          command -v xcodegen >/dev/null 2>&1 || brew install xcodegen
-          cd remote-ios
-          # (The Mac Studio's build writes the meeting point's address and key here; this build has neither.)
-          [ -f Remote.plist ] || plutil -create xml1 Remote.plist
-          xcrun swift make-icon.swift ../Resources/AppIcon.iconset/icon_512x512@2x.png Assets.xcassets/AppIcon.appiconset/icon.png
-          xcodegen generate --quiet
-          xcodebuild -project WoodruffRemote.xcodeproj -scheme WoodruffRemote -configuration Debug \
-            -destination 'generic/platform=iOS Simulator' -derivedDataPath build/dd CODE_SIGNING_ALLOWED=NO build -quiet
+        run: remote-ios/sim-build.sh

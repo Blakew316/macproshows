@@ -53,4 +53,5 @@ Woodruff Remote (`remote-ios/`) is the Mac Pro's trackpad, keyboard and remote: 
   they'd quit it or log out, and the phone couldn't bring it back.
 - Tests: `Tests/run.sh` (the Swift that needs no Mac or iPhone), `control/tests/run.sh` (the helper),
   `python3 -m unittest discover -s relay/tests` (the meeting point). The check on GitHub runs them and builds both
-  apps on a Mac.
+  apps on a Mac. A change to the iPhone app also gets pictures of it from a simulator there (`remote-ios/shots.sh`,
+  kept with the run), to look at before a build goes to the iPhones.

@@ -1,0 +1,39 @@
+# Pictures of the iPhone app from a simulator, whenever a change touches it: each tab, and the keyboard panel on
+# the narrowest iPhone screen and on a wide one (remote-ios/shots.sh). A view that compiles can still be cut off or
+# crowded, and nothing else here would show it. The pictures are kept with the run, under Artifacts, for whoever
+# is checking the look. Nothing is signed, installed or published, and no key is used.
+name: Pictures
+on:
+  pull_request:
+    paths: ['remote-ios/**', 'Shared/**', '.github/workflows/pictures.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: pictures-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  pictures:
+    name: Pictures of the iPhone app
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v5
+      - name: Woodruff Remote, for the simulator (unsigned)
+        run: remote-ios/sim-build.sh
+      - name: The pictures
+        run: |
+          # (The phone's own keyboard is to be in them: no Mac keyboard stands in for it.)
+          defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
+          APP="$PWD/remote-ios/build/dd/Build/Products/Debug-iphonesimulator/WoodruffRemote.app"
+          # The narrowest screen an iPhone on iOS 26 has (375 points), by whichever model this Xcode knows.
+          for model in "iPhone 13 mini" "iPhone 12 mini" "iPhone SE (3rd generation)"; do
+            if xcrun simctl list devicetypes | grep -q "^$model ("; then NARROW=$model; break; fi
+          done
+          echo "The narrow pictures are of: ${NARROW:-no narrow model here}"
+          if [ -n "$NARROW" ]; then APP="$APP" DEVICE="$NARROW" remote-ios/shots.sh "$RUNNER_TEMP/pictures/narrow"; fi
+          APP="$APP" PANEL=1 remote-ios/shots.sh "$RUNNER_TEMP/pictures/wide"
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: pictures
+          path: ${{ runner.temp }}/pictures
