@@ -83,7 +83,7 @@ struct MacKeyRows: View {
                     row(MacKeys.editing)
                     HStack(spacing: KeyCap.gap) {
                         VStack(spacing: KeyCap.gap) {
-                            ForEach(MacKeys.paging.indices, id: \.self) { row(MacKeys.paging[$0]) }
+                            ForEach(MacKeys.paging.indices, id: \.self) { row(MacKeys.paging[$0], columns: 2) }
                         }
                         .frame(maxWidth: .infinity)
                         arrows.frame(maxWidth: .infinity)
@@ -157,9 +157,10 @@ struct MacKeyRows: View {
         HStack(spacing: KeyCap.gap) { keys() }.frame(height: KeyCap.height)
     }
 
-    /// A row of [keys]. With fewer than three in it a key is wide enough for its symbol beside its whole name.
-    private func row(_ keys: [MacKey]) -> some View {
-        row { ForEach(keys) { key in cap(key, wide: keys.count < 3) } }
+    /// A row of [keys], sharing [columns] of the panel's four (the four that page share two, beside the arrows).
+    /// A key two columns wide has its symbol beside its whole name (MacKeys.beside).
+    private func row(_ keys: [MacKey], columns: Int = MacKeys.across) -> some View {
+        row { ForEach(keys) { key in cap(key, wide: MacKeys.beside(keys.count, columns: columns)) } }
     }
 
     private func cap(_ key: MacKey, wide: Bool = false) -> some View {

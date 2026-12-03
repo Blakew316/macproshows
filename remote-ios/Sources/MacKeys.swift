@@ -136,6 +136,12 @@ enum MacKeys {
     /// The most keys a row has: the modifiers' four set the columns, and no row is wider than the panel.
     static let across = 4
 
+    /// Whether a key in a row of [count], sharing [columns] of the panel's four, is wide enough for its symbol
+    /// beside its whole word: two columns or more. Narrower, its word goes under its symbol, smaller.
+    static func beside(_ count: Int, columns: Int = across) -> Bool {
+        return count > 0 && columns / count >= 2
+    }
+
     /// The keys page's first row: what an iPhone's keyboard hasn't, or has only to end its own typing (its Return
     /// puts the panel away; this one leaves it up).
     static let editing = [

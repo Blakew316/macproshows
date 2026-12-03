@@ -176,6 +176,17 @@ func phoneTests() {
         for modifier in Modifier.allCases { check(modifier.word.count <= 10, modifier.word) }
     }
 
+    test("Mac keys: a key's word goes beside its symbol only where the key is two columns wide") {
+        // (The media page's last row: two keys across the panel's four columns.)
+        check(MacKeys.beside(MacKeys.media[2].count), "Mission Control and Launchpad")
+        // (The four that page are two to a row as well, but in half the panel: a column each, like a modifier.
+        // Beside its symbol "page up" was cut to "page…" there.)
+        for row in MacKeys.paging { check(!MacKeys.beside(row.count, columns: 2), "\(row.map { $0.name })") }
+        check(!MacKeys.beside(MacKeys.editing.count), "four to a row")
+        check(!MacKeys.beside(3), "three to a row")
+        check(!MacKeys.beside(0), "no keys")
+    }
+
     test("Mac keys: the pages, as their tabs read") {
         equal(KeyPage.allCases.map { $0.title }, ["Keys", "Shortcuts", "Media", "F1–F12"])
         equal(KeyPage(rawValue: "media"), .media, "a page is known by its name (the simulator's pictures ask for one)")
