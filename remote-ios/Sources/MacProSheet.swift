@@ -9,6 +9,8 @@ struct MacProSheet: View {
     @ObservedObject var reach: Reach
     @Environment(\.dismiss) private var dismiss
     @State private var asking = false
+    /// The Mac Studio is being asked to wake it, and hasn't answered yet.
+    @State private var calling = false
     /// Whether the Mac Studio's call to wake it went out; nil until it's asked.
     @State private var called: Bool?
 
@@ -26,6 +28,8 @@ struct MacProSheet: View {
         .background(Color(white: 0.07))
         .presentationDragIndicator(.visible)
         .presentationDetents([.medium, .large])
+        // (What the Mac Studio said of an earlier call isn't news once the Mac Pro is back.)
+        .onChange(of: hub.online) { _, on in if on { called = nil } }
         .confirmationDialog("Put the Mac Pro to sleep?", isPresented: $asking, titleVisibility: .visible) {
             Button("Sleep", role: .destructive) { keyboard.puttingAway(); hub.send(["op": "sleep"]) }
         } message: {
@@ -109,12 +113,23 @@ struct MacProSheet: View {
 
     /// It isn't: asleep, off, or its app closed.
     @ViewBuilder private var away: some View {
-        if hub.configured {
+        if hub.configured && !hub.reached {
+            // (It's the Mac Studio that wakes it: with no word from the Mac Studio there's nothing to offer.)
+            Text("Nothing gets to the Mac Pro from here just now: the Mac Studio, which wakes it and passes things on to it, isn't answering. Check this phone's connection.")
+                .foregroundStyle(.secondary)
+        } else if hub.configured {
             VStack(spacing: 10) {
-                wide("Wake Mac Pro", "power", main: true) { hub.wake { called = $0 } }
+                wide("Wake Mac Pro", "power", main: true) {
+                    calling = true
+                    called = nil
+                    hub.wake { calling = false; called = $0 }
+                }
+                .disabled(calling)
             }
             .padding(.vertical, 6)
-            if let called {
+            if calling {
+                HStack(spacing: 10) { ProgressView(); Text("Calling the Mac Pro").foregroundStyle(.secondary) }
+            } else if let called {
                 Text(called ? "The Mac Studio called it on the home network. Give it a few seconds."
                             : "The Mac Studio couldn't call it.").foregroundStyle(.secondary)
             }
