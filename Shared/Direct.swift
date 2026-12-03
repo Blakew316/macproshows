@@ -152,23 +152,44 @@ final class DirectServer {
     }
 }
 
-/// The phone's end: keeps a line to the Mac Pro up whenever one can be had, trying each address it was given, again
-/// and again with a growing pause. `onLine` and `onMessage` are called on [callbacks], in the order things happened:
-/// every message falls between its line's coming up and going. Set them and `times` before `start`.
+/// The phone's end: keeps a line to the Mac Pro up whenever one can be had, calling the addresses it was given in
+/// rounds, again and again. In a round the addresses are called side by side, each a moment after the one before
+/// it, and the first to answer as the Mac Pro is the line: one that's slow to come to nothing (a card of the Mac
+/// Pro's the phone can't reach, a name that takes seconds to look up) holds nothing up. `onLine` and `onMessage`
+/// are called on [callbacks], in the order things happened: every message falls between its line's coming up and
+/// going. Set them, `times` and `dial` before `start`.
 final class DirectClient {
     struct Times {
-        /// How long each address is given to answer, and the greetings to finish, in seconds.
-        var connect = 1.0
+        /// How long each address is given to answer, and the greetings to finish, in seconds. An address that
+        /// misses the first call is called again by the system a second later and a second after that: it's given
+        /// long enough for both.
+        var connect = 2.5
         var greeting = 2.0
+        /// How long an address has to itself before the next is called as well.
+        var stagger = 0.15
         /// How often the Mac Pro is pinged, and how long it may say nothing before the line is taken for dead.
         var ping = 1.0
         var silence = 3.5
-        /// The pause before trying again: the first after a line is lost, the next after one failed round of
-        /// tries, and so on; the last from then on.
-        var retry = [0.5, 1, 2, 5, 10]
+        /// How far apart the rounds of tries start, at least: the first figure after a line is lost, the next
+        /// after one failed round, and so on; the last from then on. A round that took longer than that (nothing
+        /// answered at all: a Mac Pro asleep) is followed by the next at once.
+        var retry = [0.5, 1, 2, 3]
+    }
+
+    /// One round of tries, while it lasts. Under the client's lock.
+    private final class Round {
+        /// The first address to answer as the Mac Pro.
+        var won: Link?
+        /// How many calls are still out.
+        var left = 0
+        /// The round is over: an answer that comes now comes too late.
+        var over = false
     }
 
     var times = Times()
+    /// Makes the connection to an address, given that many seconds (Socket.connect; the tests put slow and dead
+    /// addresses in its place). Called on a thread of its own for each address.
+    var dial: (String, UInt16, Double) -> Socket? = { Socket.connect($0, $1, timeout: $2) }
     /// What the Mac Pro said (its state, an answer). Not the answers to pings: those are `delay`.
     var onMessage: (([String: Any]) -> Void)?
     /// The line came up (true) or went (false).
@@ -185,6 +206,8 @@ final class DirectClient {
     private var link: Link?
     private var measured: Double?
     private var hurried = false
+    /// The addresses being called right now ("address:port").
+    private var calling = Set<String>()
 
     init(key: [UInt8], callbacks: DispatchQueue = DispatchQueue(label: "direct client")) {
         self.key = key
@@ -199,8 +222,8 @@ final class DirectClient {
 
     private func current(_ g: Int) -> Bool { lock.lock(); defer { lock.unlock() }; return g == generation }
 
-    /// Where the Mac Pro may be found: addresses or names, tried in this order (a name can take seconds to look up:
-    /// put it last). May be called at any time; a line that's up stays as it is.
+    /// Where the Mac Pro may be found: addresses or names, the likeliest first (each is called a moment after the
+    /// one before it). May be called at any time; a line that's up stays as it is.
     func aim(_ hosts: [String], port: UInt16) {
         lock.lock()
         if (hosts != self.hosts || port != self.port) && link == nil { hurried = true; lock.broadcast() }
@@ -240,6 +263,17 @@ final class DirectClient {
         lock.unlock()
     }
 
+    /// The phone has moved to another network: a line made on the old one is dead, whatever it looks like. It's
+    /// ended now, not when its silence shows it, and the Mac Pro looked for again at once.
+    func again() {
+        lock.lock()
+        hurried = true
+        let ending = link
+        lock.broadcast()
+        lock.unlock()
+        ending?.close()
+    }
+
     /// Sends [message] down the line; false when there's none (or it just failed): the caller sends another way.
     func send(_ message: [String: Any]) -> Bool {
         lock.lock()
@@ -266,15 +300,63 @@ final class DirectClient {
             hurried = false     // whoever asked for a try has this one
             lock.unlock()
             guard wanted else { return }
-            var served = false
-            for host in hosts where port != 0 && !served {
-                guard current(g), let s = Socket.connect(host, port, timeout: times.connect) else { continue }
-                guard current(g), let l = Link.asPhone(s, key: key, timeout: times.greeting) else { s.close(); continue }
-                serve(l, g)
-                served = true
+            let began = uptime()
+            let line = port == 0 ? nil : find(hosts, port, g)
+            if let line = line { serve(line, g) }
+            failures = line == nil ? failures + 1 : 0
+            let apart = times.retry.isEmpty ? 1 : times.retry[min(failures, times.retry.count - 1)]
+            // (After a failed round, counted from its start: what it took isn't waited over again.)
+            pause(line == nil ? apart - (uptime() - began) : apart, g)
+        }
+    }
+
+    /// One round of tries: the line of the first of [hosts] to answer as the Mac Pro, nil when none does. Over as
+    /// soon as one has, or all have failed, or its time is up, or the client is stopped.
+    private func find(_ hosts: [String], _ port: UInt16, _ g: Int) -> Link? {
+        let round = Round()
+        // (A moment over what a call may take: a name can be longer in the looking up, and isn't waited for.)
+        let end = uptime() + times.connect + times.greeting + 0.25
+        var next = 0, due = 0.0
+        lock.lock()
+        defer { lock.unlock() }
+        while round.won == nil && g == generation {
+            let now = uptime()
+            // The next address is called when the one before it has had its moment, or at once when none is out.
+            if next < hosts.count && (now >= due || round.left == 0) {
+                call(hosts[next], port, for: round)
+                next += 1
+                due = now + times.stagger
+                continue
             }
-            failures = served ? 0 : failures + 1
-            pause(times.retry.isEmpty ? 1 : times.retry[min(failures, times.retry.count - 1)], g)
+            if (next == hosts.count && round.left == 0) || now >= end { break }
+            _ = lock.wait(until: Date(timeIntervalSinceNow: (next < hosts.count ? min(due, end) : end) - now))
+        }
+        round.over = true
+        return round.won
+    }
+
+    /// Calls [host] for [round] on a thread of its own; not while the call before it to the same address is still
+    /// out (a name that takes many seconds to look up isn't asked for again each round). With the lock held.
+    private func call(_ host: String, _ port: UInt16, for round: Round) {
+        let address = "\(host):\(port)"
+        guard calling.insert(address).inserted else { return }
+        round.left += 1
+        let (dial, times, key) = (self.dial, self.times, self.key)
+        Thread.detachNewThread {
+            var made: Link?
+            if let s = dial(host, port, times.connect) {
+                made = Link.asPhone(s, key: key, timeout: times.greeting)
+                if made == nil { s.close() }
+            }
+            self.lock.lock()
+            self.calling.remove(address)
+            round.left -= 1
+            let first = made != nil && round.won == nil && !round.over
+            if first { round.won = made }
+            self.lock.broadcast()
+            self.lock.unlock()
+            // (Second to answer, or too late: the Mac Pro is left with the one line.)
+            if !first { made?.close() }
         }
     }
 

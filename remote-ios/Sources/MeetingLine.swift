@@ -5,9 +5,10 @@ import Foundation
 /// Mac Pro from anywhere; at home the direct line is used instead when it's up (Hub.swift).
 ///
 /// The meeting point says how often it speaks when it has nothing to say ("beat"). A line silent for four of those
-/// is dead, whatever iOS thinks of it (the phone changed networks, a router forgot the line): it's ended here and
-/// made again at once, where waiting for iOS to notice takes a long while. One that won't come up is tried again
-/// after a pause that grows (Route.swift decides both).
+/// is dead, whatever iOS thinks of it (a router forgot the line): it's ended here and made again at once, where
+/// waiting for iOS to notice takes a long while. One that won't come up is tried again after a pause that grows
+/// (Route.swift decides both). When the phone moves to another network the Hub says so, and the line is made again
+/// without waiting for the silence.
 ///
 /// Everything here happens on the main thread; `tick` is called each second while the app is in front.
 final class MeetingLine {
@@ -59,9 +60,18 @@ final class MeetingLine {
         end()
     }
 
-    /// Tries now, not after the pause (the app came forward, the network changed).
+    /// Tries now, not after the pause (the app came forward).
     func hurry() {
         if running, socket == nil { connect() }
+    }
+
+    /// The phone has moved to another network: a line made on the old one is dead, whatever it looks like. It's
+    /// ended now, not when its silence shows it, and made again at once.
+    func again() {
+        guard running else { return }
+        end()
+        failures = 0
+        connect()
     }
 
     /// Each second: a line gone silent is given up on, one that never came up too, and the way round is timed.

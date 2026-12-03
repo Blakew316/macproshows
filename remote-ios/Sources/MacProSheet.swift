@@ -42,7 +42,7 @@ struct MacProSheet: View {
 
     /// How it's reached, and how long a ping takes there and back.
     private var line: String {
-        return Way.line(configured: hub.configured, reached: hub.reached, online: hub.online, way: reach.way, delay: reach.delay)
+        return Way.line(configured: hub.configured, settled: hub.settled, reached: hub.reached, online: hub.online, way: reach.way, delay: reach.delay)
     }
 
     private var awake: Binding<Bool> {

@@ -118,7 +118,7 @@ struct StatusChip: View {
     }
 
     private var standing: Standing {
-        return Standing.of(configured: hub.configured, reached: hub.reached, online: hub.online, locked: hub.state.locked == true)
+        return Standing.of(configured: hub.configured, settled: hub.settled, reached: hub.reached, online: hub.online, locked: hub.state.locked == true)
     }
 
     /// The modifier keys that are down on the Mac Pro, for one key or click or until they're tapped again: the

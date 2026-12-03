@@ -34,10 +34,11 @@ private final class Phone {
     let told = Box<[[String: Any]]>([])
     let line = Box<[Bool]>([])
 
-    init(port: UInt16, key k: [UInt8] = key, hosts: [String] = ["127.0.0.1"]) {
+    init(port: UInt16, key k: [UInt8] = key, hosts: [String] = ["127.0.0.1"], stagger: Double = 0.05) {
         client = DirectClient(key: k)
         client.times.connect = 0.5
         client.times.greeting = 0.5
+        client.times.stagger = stagger
         client.times.ping = 0.05
         client.times.silence = 0.5
         client.times.retry = [0.05, 0.1]
@@ -199,10 +200,93 @@ func directTests() {
         client.stop(); mac?.server.stop()
     }
 
+    test("Direct: told the network changed under it, the phone makes the line again at once") {
+        let mac = Mac()
+        let client = DirectClient(key: key)
+        let line = Box<[Bool]>([])
+        client.times.retry = [30]
+        client.onLine = { up in line.change { $0.append(up) } }
+        client.aim(["127.0.0.1"], port: mac.port)
+        client.start()
+        check(wait(2) { client.up }, "up")
+        client.again()
+        check(wait(1) { line.value == [true, false, true] }, "ended and made again, not after its pause: \(line.value)")
+        check(wait(2) { mac.server.phones == 1 }, "the Mac Pro has the new line and has let the old one go")
+        client.stop(); mac.server.stop()
+    }
+
     test("Direct: the phone tries each address it was given") {
         let mac = Mac(), phone = Phone(port: mac.port, hosts: ["127.0.0.2", "no such host.invalid", "127.0.0.1"])
         check(wait(4) { phone.up })
         phone.client.stop(); mac.server.stop()
+    }
+
+    test("Direct: an address that's slow to answer doesn't hold the others up") {
+        let mac = Mac()
+        let client = DirectClient(key: key)
+        client.times.stagger = 0.05
+        // The first address is one that takes its time to come to nothing (a card of the Mac Pro's the phone can't
+        // reach, a name that's slow to look up).
+        client.dial = { host, port, timeout in
+            if host == "slow" { Thread.sleep(forTimeInterval: 1.5); return nil }
+            return Socket.connect(host, port, timeout: timeout)
+        }
+        client.aim(["slow", "127.0.0.1"], port: mac.port)
+        client.start()
+        check(wait(0.75) { client.up }, "the line is up while the first address is still being waited for")
+        client.stop(); mac.server.stop()
+    }
+
+    test("Direct: two addresses that both answer make one line") {
+        // Both called at the same moment, so that both answer.
+        let mac = Mac(), phone = Phone(port: mac.port, hosts: ["127.0.0.1", "localhost"], stagger: 0)
+        check(wait(2) { phone.up })
+        check(wait(2) { mac.server.phones == 1 })
+        Thread.sleep(forTimeInterval: 0.3)
+        equal(mac.server.phones, 1, "the one that came second was closed; the Mac Pro has the one phone:")
+        equal(phone.line.value, [true], "and the phone the one line:")
+        _ = phone.client.send(["op": "click"])
+        check(wait(2) { mac.asked.value.count == 1 }, "which is the one that works")
+        phone.client.stop(); mac.server.stop()
+    }
+
+    test("Direct: when nothing answers at all, the next round of tries follows at once") {
+        let calls = Box(0)
+        let client = DirectClient(key: key)
+        client.times.retry = [0.5]
+        // An address that answers nothing: each call to it takes its whole time.
+        client.dial = { _, _, _ in
+            calls.change { $0 += 1 }
+            Thread.sleep(forTimeInterval: 0.4)
+            return nil
+        }
+        client.aim(["nobody"], port: 9)
+        client.start()
+        Thread.sleep(forTimeInterval: 1.25)
+        client.stop()
+        equal(calls.value, 3, "tries half a second apart, the time each took counted in:")
+    }
+
+    test("Direct: an address still being called isn't called again meanwhile") {
+        let slow = Box(0)
+        let client = DirectClient(key: key)
+        client.times.connect = 0.05
+        client.times.greeting = 0.05
+        client.times.stagger = 0.01
+        client.times.retry = [0.05]
+        // A name that takes longer to look up than a whole round of tries lasts.
+        client.dial = { host, _, _ in
+            if host == "slow" {
+                slow.change { $0 += 1 }
+                Thread.sleep(forTimeInterval: 0.9)
+            }
+            return nil
+        }
+        client.aim(["quick", "slow"], port: 9)
+        client.start()
+        Thread.sleep(forTimeInterval: 0.7)
+        client.stop()
+        equal(slow.value, 1, "called once, however many rounds pass meanwhile:")
     }
 
     test("Direct: the phone can be pointed somewhere else") {

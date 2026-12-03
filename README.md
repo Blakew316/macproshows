@@ -33,9 +33,10 @@ pages and the library's search: Mac (the trackpad), Watch, Commands and Settings
 - Two ways in. From anywhere, the phone and the Mac Pro meet at the Mac Studio (`relay/remote.py`, port 8792,
   reached through Tailscale Funnel). On the home network the phone also connects straight to the Mac Pro (port
   8793, `Shared/`), which is quicker and needs no internet; that line is encrypted with the remote key
-  (`remote.key=` in the keys file). The phone uses the direct line whenever it's up and falls back by itself. The
-  first time, iOS asks whether the app may find devices on the local network: without that it only goes through
-  the Mac Studio.
+  (`remote.key=` in the keys file). The phone uses the direct line whenever it's up and falls back by itself: it
+  calls every address the Mac Pro gave it at nearly the same moment and takes the first to answer, and makes both
+  lines again as soon as it moves to another network. The first time, iOS asks whether the app may find devices
+  on the local network: without that it only goes through the Mac Studio.
 - A Mac's own keys. The Commands page lists what a Mac's menus and keyboard do, each with its shortcut beside it
   as a menu writes them (Mission Control, Switch App, Spotlight, Force Quit, Copy and Paste, the media keys); a
   tap carries one out and the field at its top finds one by name. Under the list are the keys an iPhone's

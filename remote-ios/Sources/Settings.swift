@@ -85,7 +85,7 @@ struct SettingsView: View {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Connection").font(.body).foregroundStyle(.white)
-                    Text(Way.line(configured: hub.configured, reached: hub.reached, online: hub.online, way: reach.way, delay: reach.delay))
+                    Text(Way.line(configured: hub.configured, settled: hub.settled, reached: hub.reached, online: hub.online, way: reach.way, delay: reach.delay))
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 8)
@@ -101,6 +101,6 @@ struct SettingsView: View {
     }
 
     private var standing: Standing {
-        return Standing.of(configured: hub.configured, reached: hub.reached, online: hub.online, locked: hub.state.locked == true)
+        return Standing.of(configured: hub.configured, settled: hub.settled, reached: hub.reached, online: hub.online, locked: hub.state.locked == true)
     }
 }

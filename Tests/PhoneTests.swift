@@ -1,7 +1,7 @@
 import Foundation
 
 // The iPhone app's side of things, where it needs no iPhone to check (remote-ios/Sources/Models.swift, MacKeys.swift,
-// MacCommands.swift, Prefs.swift, Route.swift, PasswordOffer.swift and Holding.swift): what it reads of the Mac
+// MacCommands.swift, Prefs.swift, Route.swift, Sending.swift, PasswordOffer.swift and Holding.swift): what it reads of the Mac
 // Pro's state, its modifier keys, the Mac keys it has, the Commands page's list and its search, what the Settings
 // page's choices do to the trackpad, how it judges its lines, when it asks for the Mac Pro's password, and what it
 // says of what it holds down there. The keys and commands it sends are put through the Mac Pro's own reading of
@@ -49,13 +49,24 @@ func phoneTests() {
     }
 
     test("Phone: the status chip's words") {
-        equal(Standing.of(configured: false, reached: true, online: true, locked: false), Standing(words: "No remote key", level: .bad))
-        equal(Standing.of(configured: true, reached: true, online: true, locked: false), Standing(words: "Mac Pro", level: .good))
-        equal(Standing.of(configured: true, reached: true, online: true, locked: true), Standing(words: "Mac Pro is locked", level: .good))
-        equal(Standing.of(configured: true, reached: true, online: false, locked: false), Standing(words: "Mac Pro is off", level: .waiting))
-        equal(Standing.of(configured: true, reached: false, online: false, locked: false), Standing(words: "No connection", level: .bad))
+        equal(Standing.of(configured: false, settled: true, reached: true, online: true, locked: false), Standing(words: "No remote key", level: .bad))
+        equal(Standing.of(configured: true, settled: true, reached: true, online: true, locked: false), Standing(words: "Mac Pro", level: .good))
+        equal(Standing.of(configured: true, settled: true, reached: true, online: true, locked: true), Standing(words: "Mac Pro is locked", level: .good))
+        equal(Standing.of(configured: true, settled: true, reached: true, online: false, locked: false), Standing(words: "Mac Pro is off", level: .waiting))
+        equal(Standing.of(configured: true, settled: true, reached: false, online: false, locked: false), Standing(words: "No connection", level: .bad))
         // At home with the internet down the meeting point can't be reached, and the Mac Pro still can.
-        equal(Standing.of(configured: true, reached: false, online: true, locked: false), Standing(words: "Mac Pro", level: .good))
+        equal(Standing.of(configured: true, settled: true, reached: false, online: true, locked: false), Standing(words: "Mac Pro", level: .good))
+    }
+
+    test("Phone: just opened, it says it's connecting, not that the Mac Pro is off") {
+        let connecting = Standing(words: "Connecting…", level: .waiting)
+        equal(Standing.of(configured: true, settled: false, reached: true, online: false, locked: false), connecting)
+        equal(Standing.of(configured: true, settled: false, reached: false, online: false, locked: false), connecting)
+        equal(Standing.of(configured: true, settled: false, reached: true, online: true, locked: false), Standing(words: "Mac Pro", level: .good),
+              "the Mac Pro answering is an answer")
+        equal(Standing.of(configured: false, settled: false, reached: true, online: false, locked: false), Standing(words: "No remote key", level: .bad))
+        equal(Way.line(configured: true, settled: false, reached: true, online: false, way: .down, delay: nil), "Connecting…")
+        equal(Way.line(configured: true, settled: false, reached: true, online: true, way: .direct, delay: 5), "Connected on this network · 5 ms")
     }
 
     test("Phone: which way its commands go") {
@@ -68,12 +79,12 @@ func phoneTests() {
     }
 
     test("Phone: how the Mac Pro is reached, as its sheet and the Settings page say it") {
-        equal(Way.line(configured: false, reached: true, online: true, way: .direct, delay: 4), "This build has no remote key")
-        equal(Way.line(configured: true, reached: true, online: false, way: .asking, delay: nil), "Not answering")
-        equal(Way.line(configured: true, reached: false, online: false, way: .down, delay: nil), "No connection to the Mac Studio")
-        equal(Way.line(configured: true, reached: true, online: true, way: .direct, delay: 12), "Connected on this network · 12 ms")
-        equal(Way.line(configured: true, reached: true, online: true, way: .meeting, delay: nil), "Connected through the Mac Studio")
-        equal(Way.line(configured: true, reached: false, online: true, way: .direct, delay: 3), "Connected on this network · 3 ms",
+        equal(Way.line(configured: false, settled: true, reached: true, online: true, way: .direct, delay: 4), "This build has no remote key")
+        equal(Way.line(configured: true, settled: true, reached: true, online: false, way: .asking, delay: nil), "Not answering")
+        equal(Way.line(configured: true, settled: true, reached: false, online: false, way: .down, delay: nil), "No connection to the Mac Studio")
+        equal(Way.line(configured: true, settled: true, reached: true, online: true, way: .direct, delay: 12), "Connected on this network · 12 ms")
+        equal(Way.line(configured: true, settled: true, reached: true, online: true, way: .meeting, delay: nil), "Connected through the Mac Studio")
+        equal(Way.line(configured: true, settled: true, reached: false, online: true, way: .direct, delay: 3), "Connected on this network · 3 ms",
               "at home with the internet down it's still reached")
     }
 
@@ -89,8 +100,95 @@ func phoneTests() {
     test("Phone: a line that won't come up is tried again a little later each time") {
         equal(Quiet.pause(after: 0), 0.3)
         check(Quiet.pause(after: 1) > Quiet.pause(after: 0) && Quiet.pause(after: 2) > Quiet.pause(after: 1))
-        equal(Quiet.pause(after: 50), 5, "and never rarer than every five seconds")
+        equal(Quiet.pause(after: 50), 3, "and never rarer than every three seconds")
         equal(Quiet.pause(after: -3), 0.3)
+    }
+
+    test("Phone: its lines are made again when it moves to another network") {
+        check(!Quiet.moved(from: nil, to: "wifi"), "the first word of where it is isn't a move")
+        check(!Quiet.moved(from: "wifi", to: "wifi"))
+        check(Quiet.moved(from: "wifi", to: "cellular"), "it left the house")
+        check(Quiet.moved(from: "cellular", to: "wifi"), "it came home")
+        check(Quiet.moved(from: "", to: "wifi"), "it has a network again")
+        check(!Quiet.moved(from: "wifi", to: ""), "with no network there's nothing to make a line over")
+    }
+
+    test("Phone: the trackpad's travel goes as whole points, the rest kept for the next") {
+        var travel = Travel()
+        check(travel.take().isEmpty, "nothing moved, nothing to send")
+        travel.move(0.2, 0.1)
+        check(travel.take().isEmpty, "less than half a point isn't a move yet")
+        travel.move(0.2, 0.3)
+        travel.move(0.2, 0)
+        let made = travel.take()
+        equal(made.count, 1)
+        equal(made.first?["op"] as? String, "move")
+        equal(made.first?["dx"] as? Double, 1)
+        equal(made.first?["dy"] as? Double, 0)
+        check(travel.take().isEmpty, "what went isn't sent twice")
+
+        // Nothing is lost to the rounding: a slow stroke comes to what it adds up to.
+        var slow = Travel(), sent = 0.0
+        for _ in 0..<100 {
+            slow.move(0.37, 0)
+            sent += slow.take().compactMap { $0["dx"] as? Double }.reduce(0, +)
+        }
+        check(abs(sent - 37) <= 0.5, "a hundred moves of 0.37 came to \(sent)")
+
+        var both = Travel()
+        both.scroll(0.6, -0.7)
+        check(both.take().isEmpty, "less than a point isn't a scroll yet")
+        both.scroll(0.6, -0.7)
+        let scrolled = both.take()
+        equal(scrolled.first?["op"] as? String, "scroll")
+        equal(scrolled.first?["dx"] as? Double, 1)
+        equal(scrolled.first?["dy"] as? Double, -1)
+        both.move(3, 4)
+        both.scroll(5, 6)
+        equal(both.take().compactMap { $0["op"] as? String }, ["move", "scroll"], "the move first")
+    }
+
+    test("Phone: by request, its commands go one request at a time and in the order they were made") {
+        func ops(_ body: [String: Any]?) -> [String] {
+            return (body?["batch"] as? [[String: Any]] ?? []).compactMap { $0["op"] as? String }
+        }
+        var box = Outbox()
+        check(box.next() == nil, "nothing waits")
+        box.add(["op": "key", "key": "a"], ask: true)
+        let first = box.next()
+        equal(ops(first?.body), ["key"])
+        equal(first?.ask, true)
+        check(box.busy, "it's on its way")
+
+        // What's made while that one is on its way waits, and then goes together: none overtakes another.
+        box.add(["batch": [["op": "move", "dx": 1, "dy": 0], ["op": "click"]]], ask: false)
+        box.add(["op": "type", "text": "b"], ask: false)
+        check(box.next() == nil, "one request at a time")
+        box.done()
+        check(!box.busy)
+        let second = box.next()
+        equal(ops(second?.body), ["move", "click", "type"])
+        equal(second?.ask, false, "the state is asked for only after what wanted it")
+        box.done()
+        check(box.next() == nil, "and nothing goes twice")
+
+        // One that wants the state asked for after it wants it for the request it goes in.
+        box.add(["op": "click"], ask: false)
+        box.add(["op": "toggle"], ask: true)
+        equal(box.next()?.ask, true)
+    }
+
+    test("Phone: when a line comes up, what was waiting to go by request goes down it instead") {
+        var box = Outbox()
+        check(box.drain() == nil, "nothing waits")
+        box.add(["op": "click"], ask: false)
+        _ = box.next()
+        box.add(["op": "move", "dx": 2, "dy": 0], ask: true)
+        box.add(["op": "click"], ask: false)
+        let waiting = box.drain()?["batch"] as? [[String: Any]]
+        equal(waiting?.compactMap { $0["op"] as? String }, ["move", "click"], "in the order it was made:")
+        box.done()
+        check(box.next() == nil, "and not by request as well")
     }
 
     test("Modifiers: one tap is for the next key only") {
