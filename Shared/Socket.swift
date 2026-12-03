@@ -15,7 +15,8 @@ private let noSignal = Int32(MSG_NOSIGNAL)
 
 /// A TCP connection (or a listening port), with a time limit on everything that waits. Plain BSD sockets, because
 /// the Mac Pro's macOS 10.13 has no Network framework, and so that exactly the same code runs at both ends of the
-/// direct line and in its tests (Link.swift, Direct.swift). IPv4 only: it's for the home network.
+/// direct line and in its tests (Link.swift, Direct.swift). IPv4 only: it's for the home network. Also the Mac
+/// Pro's connection to its own helper, which is a Unix socket (`connect(path:)`).
 ///
 /// `close` may be called from any thread and wakes one waiting in `read`; the descriptor itself is given back only
 /// when the last reference goes, so a thread still using it never finds it reused under it. Writing from several
@@ -77,6 +78,29 @@ final class Socket {
             }
             if failed { _ = cClose(fd); return nil }
         }
+        _ = fcntl(fd, F_SETFL, flags)
+        return Socket(fd, connected: true)
+    }
+
+    /// Connects to the Unix socket at [path]: a program on this same machine (the Mac Pro's helper). nil when
+    /// nothing is listening there; it never waits.
+    static func connect(path: String) -> Socket? {
+        var address = sockaddr_un()
+        address.sun_family = sa_family_t(AF_UNIX)
+        let name = Array(path.utf8)
+        guard name.count < MemoryLayout.size(ofValue: address.sun_path) else { return nil }
+        withUnsafeMutableBytes(of: &address.sun_path) { raw in
+            for (i, byte) in name.enumerated() { raw[i] = byte }
+        }
+        let fd = socket(AF_UNIX, streamType, 0)
+        guard fd >= 0 else { return nil }
+        // (Not waited for: a listener with no room left says so at once, on Linux only when asked this way.)
+        let flags = fcntl(fd, F_GETFL, 0)
+        _ = fcntl(fd, F_SETFL, flags | O_NONBLOCK)
+        let made = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { cConnect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+        }
+        guard made == 0 else { _ = cClose(fd); return nil }
         _ = fcntl(fd, F_SETFL, flags)
         return Socket(fd, connected: true)
     }
