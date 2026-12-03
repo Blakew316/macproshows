@@ -30,6 +30,7 @@ struct UnlockField: View {
             }
         }
         .onAppear { focused = true }
+        .onChange(of: keyboard.asked) { _, _ in focused = true }
     }
 
     private func send() {

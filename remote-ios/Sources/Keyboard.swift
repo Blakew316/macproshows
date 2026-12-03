@@ -24,6 +24,9 @@ final class KeyboardModel: ObservableObject {
     /// Counts the keys touched on the Mac rows (the phone taps under the finger for each).
     @Published private(set) var struck = 0
     @Published private(set) var unlocking = Unlocking.asking
+    /// Goes up each time the password is asked for: the field takes the keyboard again when the panel was up
+    /// already (opened under the Mac Pro's sheet, where no keyboard comes).
+    @Published private(set) var asked = 0
     weak var hub: Hub?
     /// The box it was put away for (Done), so it doesn't come straight back for the same one.
     private var putAwayFor: String?
@@ -167,6 +170,7 @@ final class KeyboardModel: ObservableObject {
     func openUnlock() {
         mode = .unlock
         unlocking = .asking
+        asked += 1
         show(true)
     }
 
