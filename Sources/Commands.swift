@@ -60,6 +60,36 @@ enum Commands {
         }
     }
 
+    /// A key that would take the phone's way to this Mac with it. The phone is this Mac's only keyboard and mouse:
+    /// with Woodruff Watch gone, nothing is left to open it again with.
+    enum Ending: Equatable {
+        /// Command-Q, which quits the app in front.
+        case quit
+        /// Command-W, which closes the window in front (Woodruff Watch quits when its own is closed).
+        case close
+        /// Shift-Command-Q, with Option or without: logs out, and every app with it.
+        case logOut
+    }
+
+    /// What [c] would end, were it struck; nil for every other command.
+    static func ending(_ c: [String: Any]) -> Ending? {
+        guard c["op"] as? String == "key", let name = c["key"] as? String, name.count == 1 else { return nil }
+        let flags = with(name, Keys.flags(c["mods"]))
+        // (Control-Command-Q locks the screen, which the phone can undo.)
+        guard flags & Keys.command != 0, flags & Keys.control == 0 else { return nil }
+        switch name.lowercased() {
+        case "q": return flags & Keys.shift != 0 ? .logOut : .quit
+        case "w": return .close
+        default: return nil
+        }
+    }
+
+    /// Whether [c] is the phone touching the pointer or a key, which lights a display gone dark (as a mouse or a
+    /// keyboard would). Not its word each second that something is still held: the display would never sleep.
+    static func stirs(_ c: [String: Any]) -> Bool {
+        return ["move", "scroll", "click", "press", "key", "type"].contains(c["op"] as? String ?? "")
+    }
+
     /// The helper's lines for [c]; none when it isn't the helper's to do, or names a key there isn't.
     static func lines(_ c: [String: Any]) -> [String] {
         switch c["op"] as? String ?? "" {

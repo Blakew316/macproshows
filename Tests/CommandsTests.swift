@@ -127,6 +127,34 @@ func commandsTests() {
         for op in ["toggle", "unlock", "setText", "episodes", ""] { check(!Commands.direct(["op": op]), op) }
     }
 
+    test("Commands: the phone touching the pointer or a key lights a dark display; its word that it still holds something doesn't") {
+        for op in ["move", "scroll", "click", "press", "key", "type"] { check(Commands.stirs(["op": op]), op) }
+        // (Said each second while something is held: the display would never sleep. And letting go is no touch.)
+        for op in ["hold", "mods", "release", "ping", "toggle", "setText", "unlock", ""] { check(!Commands.stirs(["op": op]), op) }
+        check(!Commands.stirs([:]))
+    }
+
+    test("Commands: the keys that would take the phone's way to this Mac with them") {
+        func ending(_ key: String, _ mods: [String]) -> Commands.Ending? {
+            return Commands.ending(["op": "key", "key": key, "mods": mods])
+        }
+        equal(ending("q", ["command"]), .quit)
+        equal(ending("q", ["option", "command"]), .quit)
+        equal(ending("w", ["command"]), .close)
+        equal(ending("W", ["command"]), .close)
+        equal(ending("w", ["option", "command"]), .close, "every window:")
+        equal(ending("q", ["shift", "command"]), .logOut)
+        equal(ending("q", ["option", "shift", "command"]), .logOut)
+        equal(ending("Q", ["command"]), .logOut, "a capital brings Shift:")
+        check(ending("q", ["control", "command"]) == nil, "Control-Command-Q locks the screen, which the phone can undo")
+        check(ending("q", []) == nil, "a letter typed")
+        check(ending("w", ["shift"]) == nil)
+        check(ending("a", ["command"]) == nil)
+        check(ending("escape", ["option", "command"]) == nil)
+        check(Commands.ending(["op": "type", "text": "q"]) == nil)
+        check(Commands.ending([:]) == nil)
+    }
+
     test("Commands: what the helper says of itself and the text box with the focus") {
         equal(Commands.state("1 none"), Commands.State(trusted: true, box: nil))
         equal(Commands.state("0 none"), Commands.State(trusted: false, box: nil))

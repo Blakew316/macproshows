@@ -25,6 +25,14 @@ enum Remote {
     /// The state as last sent, for a phone that connects directly to be told at once (from its own thread).
     private static let guarding = NSLock()
     private static var said: [String: Any] = [:]
+    /// The display was dark when last looked (each second), and when it was last lit for the phone. Both under
+    /// `guarding`: the phone's commands arrive on threads of their own.
+    private static var dark = false
+    private static var stirred = 0.0
+    /// Woodruff Watch itself is the app in front, and its own window (no film) is what Command-W would close.
+    /// Also under `guarding`.
+    private static var front = false
+    private static var frontOwn = false
     /// Word to the phones connected directly, in order and off the main thread: a phone that has stopped
     /// listening is waited on a moment.
     private static let telling = DispatchQueue(label: "remote tell")
@@ -58,6 +66,9 @@ enum Remote {
         }
         for name in [NSWorkspace.screensDidWakeNotification, NSWorkspace.screensDidSleepNotification] {
             space.addObserver(forName: name, object: nil, queue: .main) { _ in sendState(force: true) }
+        }
+        for name in [NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { _ in lookFront() }
         }
         for name in ["com.apple.screenIsLocked", "com.apple.screenIsUnlocked"] {
             DistributedNotificationCenter.default().addObserver(forName: Notification.Name(name), object: nil, queue: .main) { _ in
@@ -188,9 +199,14 @@ enum Remote {
         let net = Power.network
         // "proto": 2 says this build sends its state every few seconds, so the meeting point knows sooner when it
         // has gone. "pointer": the pointer can be moved; "control": by this build's helper, with all its keys.
+        let asleep = Power.displayAsleep
         var s: [String: Any] = ["proto": 2, "build": Updater.current, "muted": volumeCache.1, "helper": helper.answering,
                                 "pointer": helper.trusted || helper.old, "control": helper.trusted,
-                                "locked": Power.locked, "asleep": Power.displayAsleep, "stayAwake": Power.stayAwake]
+                                "locked": Power.locked, "asleep": asleep, "stayAwake": Power.stayAwake]
+        guarding.lock()
+        dark = asleep
+        guarding.unlock()
+        lookFront()
         if let app = NSWorkspace.shared.frontmostApplication?.localizedName { s["app"] = app }
         if !net.cards.isEmpty { s["lan"] = net.cards.map { $0.said } }
         if let wakes = net.wakes { s["womp"] = wakes }
@@ -251,11 +267,53 @@ enum Remote {
         if c["op"] as? String == "ping" {
             // (Through the meeting point: the phone is timing the whole way round. Directly, the line answers.)
             if let phone = c["ws"] as? String { post("/mac/pong", ["ws": phone, "t": c["t"] ?? 0]) }
-        } else if Commands.direct(c) {
+            return
+        }
+        if let ending = Commands.ending(c), refused(ending) {
+            Log.note("a key from the phone wasn't passed on (\(ending)): it would end Woodruff Watch, and the phone's way to this Mac")
+            return
+        }
+        if Commands.stirs(c) { stir() }
+        if Commands.direct(c) {
             ControlLink.carry(c)
         } else {
             DispatchQueue.main.async { handle(c, answer: answer) }
         }
+    }
+
+    /// Whether Woodruff Watch is in front, and whether its own window is: looked at each second and when it comes
+    /// forward or goes back (on the main thread).
+    private static func lookFront() {
+        let active = NSApp.isActive
+        let own = active && main?.playerWindow == nil
+        guarding.lock()
+        front = active
+        frontOwn = own
+        guarding.unlock()
+    }
+
+    /// Whether a key that ends something is kept from this Mac. The phone is its only keyboard and mouse: once
+    /// Woodruff Watch has quit, or the Mac has logged out, nothing is left to bring it back with. Logging out is
+    /// never passed on; Command-Q and Command-W only when they'd land on Woodruff Watch itself (closing its window
+    /// quits it; a film's window may be closed).
+    private static func refused(_ ending: Commands.Ending) -> Bool {
+        guarding.lock(); defer { guarding.unlock() }
+        switch ending {
+        case .logOut: return true
+        case .quit: return front
+        case .close: return frontOwn
+        }
+    }
+
+    /// The phone touched the pointer or a key: a display that's dark is lit, as a mouse would light it (what the
+    /// helper sends doesn't always). Once every few seconds at most: lighting it takes a moment.
+    private static func stir() {
+        let now = ProcessInfo.processInfo.systemUptime
+        guarding.lock()
+        let due = dark && now - stirred > 3
+        if due { stirred = now }
+        guarding.unlock()
+        if due { Power.wake() }
     }
 
     private static func handle(_ c: [String: Any], answer: (([String: Any]) -> Void)?) {
