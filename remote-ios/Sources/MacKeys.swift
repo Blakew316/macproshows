@@ -1,8 +1,10 @@
 import Foundation
 
 // The Mac keys the phone's keyboard panel has, beyond the ones an iPhone keyboard types: the modifier keys and
-// how they're held, the top row (media keys, or F1 to F12 with fn), the arrows, the shortcuts, and what typing
-// becomes while a modifier is held. The names are the Mac Pro's (Sources/Keys.swift there); Tests/PhoneTests.swift
+// how they're held, the pages of keys under them (the keys an iPhone's keyboard hasn't, the shortcuts, the media
+// keys, F1 to F12), and what typing becomes while a modifier is held. A page is rows of at most four keys, each
+// with its word on it, so the panel shows all of a page at once and nothing has to be guessed at or scrolled to
+// (MacKeyRows.swift draws them). The names are the Mac Pro's (Sources/Keys.swift there); Tests/PhoneTests.swift
 // puts every one of them through the Mac Pro's own reading, so the two apps can't drift apart. Nothing here needs
 // an iPhone.
 
@@ -23,6 +25,11 @@ enum Modifier: String, CaseIterable {
     /// As it's read out.
     var spoken: String {
         return rawValue.capitalized
+    }
+
+    /// The word on its key, as a Mac's keyboard prints it. (Its SF Symbol has the same name.)
+    var word: String {
+        return rawValue
     }
 }
 
@@ -77,7 +84,25 @@ struct Modifiers: Equatable {
     }
 }
 
-/// A key on the panel's Mac rows: what the Mac Pro calls it, and a symbol (an SF Symbol's name) or a word to show.
+/// A page of the panel's Mac keys: its tab puts its keys under the modifiers.
+enum KeyPage: String, CaseIterable, Identifiable {
+    case keys, shortcuts, media, function
+
+    var id: String { rawValue }
+
+    /// As its tab reads.
+    var title: String {
+        switch self {
+        case .keys: return "Keys"
+        case .shortcuts: return "Shortcuts"
+        case .media: return "Media"
+        case .function: return "F1–F12"
+        }
+    }
+}
+
+/// A key on the panel's pages: what the Mac Pro calls it, the symbol on it (an SF Symbol's name) and the word under
+/// the symbol, as a Mac's keyboard prints both. An arrow has only its symbol, an F key only its word.
 struct MacKey: Equatable, Identifiable {
     var name: String
     var symbol: String?
@@ -108,55 +133,70 @@ struct Shortcut: Identifiable {
 }
 
 enum MacKeys {
-    static let escape = MacKey(name: "escape", symbol: nil, word: "esc", spoken: "Escape")
+    /// The most keys a row has: the modifiers' four set the columns, and no row is wider than the panel.
+    static let across = 4
 
-    /// The top row of a Mac's keyboard: its media keys, or F1 to F12 with [fn].
-    static func top(fn: Bool) -> [MacKey] {
-        if fn { return (1...12).map { MacKey(name: "f\($0)", symbol: nil, word: "F\($0)", spoken: "F\($0)") } }
-        return [MacKey(name: "brightnessDown", symbol: "sun.min.fill", word: nil, spoken: "Brightness down"),
-                MacKey(name: "brightnessUp", symbol: "sun.max.fill", word: nil, spoken: "Brightness up"),
-                MacKey(name: "missionControl", symbol: "rectangle.3.group", word: nil, spoken: "Mission Control"),
-                MacKey(name: "launchpad", symbol: "square.grid.3x3.fill", word: nil, spoken: "Launchpad"),
-                MacKey(name: "previous", symbol: "backward.fill", word: nil, spoken: "Previous"),
-                MacKey(name: "playPause", symbol: "playpause.fill", word: nil, spoken: "Play or pause"),
-                MacKey(name: "next", symbol: "forward.fill", word: nil, spoken: "Next"),
-                MacKey(name: "mute", symbol: "speaker.slash.fill", word: nil, spoken: "Mute"),
-                MacKey(name: "volumeDown", symbol: "speaker.wave.1.fill", word: nil, spoken: "Volume down"),
-                MacKey(name: "volumeUp", symbol: "speaker.wave.3.fill", word: nil, spoken: "Volume up")]
+    /// The keys page's first row: what an iPhone's keyboard hasn't, or has only to end its own typing (its Return
+    /// puts the panel away; this one leaves it up).
+    static let editing = [
+        MacKey(name: "escape", symbol: "escape", word: "esc", spoken: "Escape"),
+        MacKey(name: "tab", symbol: "arrow.right.to.line", word: "tab", spoken: "Tab"),
+        MacKey(name: "delete", symbol: "delete.backward", word: "delete", spoken: "Delete"),
+        MacKey(name: "return", symbol: "return", word: "return", spoken: "Return")]
+
+    /// Under them on the left, two over two as a long keyboard has them: Home and Page Up over End and Page Down.
+    static let paging = [
+        [MacKey(name: "home", symbol: "arrow.up.to.line", word: "home", spoken: "Home"),
+         MacKey(name: "pageUp", symbol: "arrow.up.doc", word: "page up", spoken: "Page up")],
+        [MacKey(name: "end", symbol: "arrow.down.to.line", word: "end", spoken: "End"),
+         MacKey(name: "pageDown", symbol: "arrow.down.doc", word: "page down", spoken: "Page down")]]
+
+    /// And on the right the arrows, drawn as a keyboard's inverted T: Up over Left, Down and Right.
+    static let arrows = [
+        MacKey(name: "left", symbol: "arrow.left", word: nil, spoken: "Left"),
+        MacKey(name: "up", symbol: "arrow.up", word: nil, spoken: "Up"),
+        MacKey(name: "down", symbol: "arrow.down", word: nil, spoken: "Down"),
+        MacKey(name: "right", symbol: "arrow.right", word: nil, spoken: "Right")]
+
+    /// The media page, a row at a time: what's playing and how loud, the display, then the two that show the
+    /// windows and the apps (each half the panel wide, for its name).
+    static let media = [
+        [MacKey(name: "previous", symbol: "backward.fill", word: "previous", spoken: "Previous"),
+         MacKey(name: "playPause", symbol: "playpause.fill", word: "play/pause", spoken: "Play or pause"),
+         MacKey(name: "next", symbol: "forward.fill", word: "next", spoken: "Next"),
+         MacKey(name: "mute", symbol: "speaker.slash.fill", word: "mute", spoken: "Mute")],
+        [MacKey(name: "volumeDown", symbol: "speaker.wave.1.fill", word: "vol down", spoken: "Volume down"),
+         MacKey(name: "volumeUp", symbol: "speaker.wave.3.fill", word: "vol up", spoken: "Volume up"),
+         MacKey(name: "brightnessDown", symbol: "sun.min.fill", word: "dimmer", spoken: "Brightness down"),
+         MacKey(name: "brightnessUp", symbol: "sun.max.fill", word: "brighter", spoken: "Brightness up")],
+        [MacKey(name: "missionControl", symbol: "rectangle.3.group", word: "Mission Control", spoken: "Mission Control"),
+         MacKey(name: "launchpad", symbol: "square.grid.3x3.fill", word: "Launchpad", spoken: "Launchpad")]]
+
+    /// F1 to F12, four to a row.
+    static let function = (1...12).map { MacKey(name: "f\($0)", symbol: nil, word: "F\($0)", spoken: "F\($0)") }
+
+    /// Every key on the pages.
+    static var all: [MacKey] {
+        return editing + paging.joined() + arrows + media.joined() + function
     }
 
-    /// Tab and Delete; with [fn], Delete deletes forward.
-    static func editing(fn: Bool) -> [MacKey] {
-        return [MacKey(name: "tab", symbol: "arrow.right.to.line", word: nil, spoken: "Tab"),
-                fn ? MacKey(name: "forwardDelete", symbol: "delete.forward", word: nil, spoken: "Delete forward")
-                   : MacKey(name: "delete", symbol: "delete.backward", word: nil, spoken: "Delete")]
-    }
-
-    /// The arrows; with [fn], Home, Page Up, Page Down and End, as on a Mac's keyboard.
-    static func arrows(fn: Bool) -> [MacKey] {
-        if fn {
-            return [MacKey(name: "home", symbol: "arrow.up.to.line", word: nil, spoken: "Home"),
-                    MacKey(name: "pageUp", symbol: "arrow.up.doc", word: nil, spoken: "Page up"),
-                    MacKey(name: "pageDown", symbol: "arrow.down.doc", word: nil, spoken: "Page down"),
-                    MacKey(name: "end", symbol: "arrow.down.to.line", word: nil, spoken: "End")]
-        }
-        return [MacKey(name: "left", symbol: "arrow.left", word: nil, spoken: "Left"),
-                MacKey(name: "up", symbol: "arrow.up", word: nil, spoken: "Up"),
-                MacKey(name: "down", symbol: "arrow.down", word: nil, spoken: "Down"),
-                MacKey(name: "right", symbol: "arrow.right", word: nil, spoken: "Right")]
-    }
-
+    /// The shortcuts page, three to a row: the Mac's own, an app's, then a text's. (Any other is its modifier and
+    /// the letter, from the iPhone's keyboard.)
     static let shortcuts: [Shortcut] = [
         Shortcut(title: "Spotlight", key: "space", mods: [.command]),
         Shortcut(title: "Switch App", key: "tab", mods: [.command]),
+        Shortcut(title: "Full Screen", key: "f", mods: [.control, .command]),
         Shortcut(title: "Close", key: "w", mods: [.command]),
         Shortcut(title: "Quit", key: "q", mods: [.command]),
         Shortcut(title: "Force Quit", key: "escape", mods: [.option, .command]),
-        Shortcut(title: "Copy", key: "c", mods: [.command]),
-        Shortcut(title: "Paste", key: "v", mods: [.command]),
         Shortcut(title: "Undo", key: "z", mods: [.command]),
-        Shortcut(title: "Select All", key: "a", mods: [.command]),
-        Shortcut(title: "Full Screen", key: "f", mods: [.control, .command])]
+        Shortcut(title: "Copy", key: "c", mods: [.command]),
+        Shortcut(title: "Paste", key: "v", mods: [.command])]
+
+    /// [items] a row at a time, [count] to a row (the last may be short).
+    static func rows<T>(_ items: [T], of count: Int) -> [[T]] {
+        return stride(from: 0, to: items.count, by: count).map { Array(items[$0..<min($0 + count, items.count)]) }
+    }
 
     /// The command that strikes [key] with [mods] (as the Mac Pro names them).
     static func command(_ key: MacKey, mods: [String]) -> [String: Any] {

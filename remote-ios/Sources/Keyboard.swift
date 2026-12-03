@@ -3,8 +3,9 @@ import SwiftUI
 /// The phone's keyboard, as an Apple TV brings it up: only while a text box on the Mac Pro has the focus (Woodruff
 /// Watch's search, or another app's box), filled with what's in it, each change sent at once; it goes when the box
 /// does. The keyboard key on the remote opens it by hand: then it types where the Mac Pro's cursor is, and has the
-/// keys an iPhone's keyboard hasn't under its field (MacKeyRows.swift): a Mac's modifiers, its top row, the arrows,
-/// shortcuts. When the Mac Pro is locked the same panel asks for its password instead (Unlock.swift).
+/// keys an iPhone's keyboard hasn't under its field (MacKeyRows.swift): a Mac's modifiers, and a page of its
+/// other keys, of shortcuts, of media keys or of F1 to F12. When the Mac Pro is locked the same panel asks for its
+/// password instead (Unlock.swift).
 final class KeyboardModel: ObservableObject {
     /// What the panel is for: typing on the Mac Pro, or its password when it's locked.
     enum Mode { case typing, unlock }
@@ -18,8 +19,8 @@ final class KeyboardModel: ObservableObject {
     @Published private(set) var mode = Mode.typing
     /// The Mac's own keys are shown under the field.
     @Published var keys = false
-    /// fn is down: the top row is F1 to F12, the arrows Home, Page Up, Page Down and End.
-    @Published private(set) var fn = false
+    /// The page of them that's up, under the modifiers. It's kept from one opening of the panel to the next.
+    @Published var page = KeyPage.keys
     @Published private(set) var modifiers = Modifiers()
     /// Counts the keys touched on the Mac rows (the phone taps under the finger for each).
     @Published private(set) var struck = 0
@@ -104,12 +105,12 @@ final class KeyboardModel: ObservableObject {
 
     // MARK: The Mac's own keys
 
-    /// A key on the Mac rows, struck with the modifiers that are down.
+    /// A key on the Mac pages, struck with the modifiers that are down.
     func strike(_ key: MacKey) {
         hub?.send(MacKeys.command(key, mods: modifiers.strike()))
         struck += 1
-        // (The top row's media keys change nothing in a text box.)
-        if !MacKeys.top(fn: false).contains(key) { typeAtCursor() }
+        // (The media keys change nothing in a text box.)
+        if !MacKeys.media.joined().contains(key) { typeAtCursor() }
     }
 
     /// A shortcut, with any modifier that's down besides its own (Shift, to go back through the apps).
@@ -128,15 +129,21 @@ final class KeyboardModel: ObservableObject {
         hub?.hold(mods: modifiers.held)
     }
 
-    func tapFn() {
-        fn.toggle()
-        struck += 1
-    }
-
     /// Every modifier let go, on the Mac Pro too.
     func letGo() {
         modifiers.clear()
         hub?.hold(mods: [])
+    }
+
+    /// Opens the panel as the launch asks, for pictures from the simulator (remote-ios/shots.sh): `-keys media` on
+    /// that page of the Mac keys, `-keys field` with the keys put away; `-armed command` with that modifier down
+    /// for one key, `-held shift` with that one held. Without `-keys` nothing is opened.
+    func pose(_ asked: UserDefaults = .standard) {
+        guard let keys = asked.string(forKey: "keys") else { return }
+        openByHand()
+        if let page = KeyPage(rawValue: keys) { self.page = page } else { self.keys = false }
+        if let armed = asked.string(forKey: "armed").flatMap(Modifier.init(rawValue:)) { tap(armed) }
+        if let held = asked.string(forKey: "held").flatMap(Modifier.init(rawValue:)) { tap(held); tap(held) }
     }
 
     /// From here on the field types where the Mac Pro's cursor is: a key or a shortcut has changed things there,
@@ -189,8 +196,9 @@ final class KeyboardModel: ObservableObject {
     }
 }
 
-/// The panel over the keyboard: what the box is, the text, Done; under them the Mac's own keys, when they're
-/// wanted. The Mac Pro's password instead, when it's locked.
+/// The panel over the keyboard: the field (it says what it types into until something's typed) with Done beside
+/// it, and under them the Mac's own keys when they're wanted (MacKeyRows.swift), or one key that brings them. The
+/// Mac Pro's password instead, when it's locked.
 struct KeyboardPanel: View {
     @EnvironmentObject var keyboard: KeyboardModel
     @FocusState private var focused: Bool
@@ -202,24 +210,19 @@ struct KeyboardPanel: View {
                     .onTapGesture { keyboard.close() }
                     .transition(.opacity)
                 VStack(alignment: .leading, spacing: 12) {
-                    HStack(spacing: 16) {
-                        Label("Mac Pro", systemImage: "desktopcomputer").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
-                        Spacer()
-                        if keyboard.mode == .typing {
-                            Button { withAnimation(.snappy) { keyboard.keys.toggle() } } label: {
-                                Image(systemName: "command").font(.headline)
-                                    .foregroundStyle(keyboard.keys ? Look.ice : Color.secondary)
-                            }
-                            .accessibilityLabel("Mac keys")
-                        }
-                        Button("Done") { keyboard.close() }.font(.headline).foregroundStyle(Look.ice)
-                    }
                     if keyboard.mode == .unlock {
+                        HStack(spacing: 16) {
+                            Label("Mac Pro", systemImage: "desktopcomputer").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+                            Spacer()
+                            done
+                        }
                         UnlockField()
                     } else {
-                        Text(keyboard.label).font(.title3.bold())
-                        field
-                        if keyboard.keys { MacKeyRows() }
+                        HStack(spacing: 14) {
+                            field
+                            done
+                        }
+                        if keyboard.keys { MacKeyRows() } else { bringKeys }
                     }
                 }
                 .padding(20)
@@ -231,13 +234,17 @@ struct KeyboardPanel: View {
             }
         }
         .sensoryFeedback(.impact(weight: .medium), trigger: keyboard.showing)
+        .onAppear { keyboard.pose() }
+    }
+
+    private var done: some View {
+        Button("Done") { keyboard.close() }.font(.headline).foregroundStyle(Look.ice)
     }
 
     private var field: some View {
         HStack(spacing: 10) {
-            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-            TextField("", text: $keyboard.text)
-                .font(.title3)
+            TextField("", text: $keyboard.text, prompt: Text(keyboard.label).foregroundStyle(.secondary))
+                .font(.body)
                 .focused($focused)
                 .submitLabel(.go)
                 .autocorrectionDisabled()
@@ -246,9 +253,23 @@ struct KeyboardPanel: View {
                 .onChange(of: keyboard.text) { _, now in keyboard.changed(now) }
             if !keyboard.text.isEmpty {
                 Button { keyboard.text = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+                    .accessibilityLabel("Clear")
             }
         }
-        .padding(.horizontal, 16).frame(height: 52)
+        .padding(.horizontal, 16).frame(height: 48)
         .background(Capsule().fill(.white.opacity(0.1)))
+    }
+
+    /// The Mac's keys aren't up (the panel came by itself, for a text box on the Mac Pro): the one key that brings
+    /// them, drawn as the app's chips are.
+    private var bringKeys: some View {
+        Button { withAnimation(.snappy) { keyboard.keys = true } } label: {
+            Label("Mac keys", systemImage: "command").font(.subheadline.weight(.semibold))
+                .padding(.horizontal, 16).frame(height: 36)
+                .foregroundStyle(.white)
+                .background(Capsule().fill(.white.opacity(0.1)))
+                .contentShape(Capsule())
+        }
+        .buttonStyle(PressScale(scale: 0.95))
     }
 }

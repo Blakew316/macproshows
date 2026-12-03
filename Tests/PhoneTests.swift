@@ -2,8 +2,8 @@ import Foundation
 
 // The iPhone app's side of things, where it needs no iPhone to check (remote-ios/Sources/Models.swift, MacKeys.swift,
 // Route.swift, PasswordOffer.swift and Holding.swift): what it reads of the Mac Pro's state, its modifier keys, the
-// keys on its Mac rows, how it judges its lines, when it asks for the Mac Pro's password, and what it says of what
-// it holds down there. The keys and commands it sends are put through the Mac Pro's own reading of them
+// pages of Mac keys on its keyboard panel, how it judges its lines, when it asks for the Mac Pro's password, and
+// what it says of what it holds down there. The keys and commands it sends are put through the Mac Pro's own reading of them
 // (Sources/Commands.swift), so the two apps can't come to mean different things by a name.
 
 func phoneTests() {
@@ -131,38 +131,75 @@ func phoneTests() {
         equal(mods.held, [])
     }
 
-    test("Mac keys: every key on the phone's rows is one the Mac Pro knows") {
-        let rows = [[MacKeys.escape], MacKeys.top(fn: false), MacKeys.top(fn: true), MacKeys.editing(fn: false),
-                    MacKeys.editing(fn: true), MacKeys.arrows(fn: false), MacKeys.arrows(fn: true)]
-        for row in rows {
-            equal(Set(row.map { $0.name }).count, row.count, "no key twice in a row: \(row.map { $0.name })")
-            for key in row {
-                let command = MacKeys.command(key, mods: [])
-                check(Commands.own.contains(key.name) || !Commands.lines(command).isEmpty, "the Mac Pro knows \(key.name)")
-                check((key.symbol == nil) != (key.word == nil), "\(key.name) shows a symbol or a word")
-                check(!key.spoken.isEmpty, "\(key.name) has a name to be read out")
-            }
+    test("Mac keys: every key on the phone's pages is one the Mac Pro knows") {
+        equal(Set(MacKeys.all.map { $0.name }).count, MacKeys.all.count, "no key twice")
+        for key in MacKeys.all {
+            let command = MacKeys.command(key, mods: [])
+            check(Commands.own.contains(key.name) || !Commands.lines(command).isEmpty, "the Mac Pro knows \(key.name)")
+            check(!key.spoken.isEmpty, "\(key.name) has a name to be read out")
         }
     }
 
-    test("Mac keys: the top row is a Mac keyboard's, and F1 to F12 with fn") {
-        equal(MacKeys.top(fn: true).map { $0.name }, (1...12).map { "f\($0)" })
-        equal(MacKeys.top(fn: true).map { $0.word }, (1...12).map { "F\($0)" })
-        equal(MacKeys.top(fn: false).map { $0.name }, ["brightnessDown", "brightnessUp", "missionControl", "launchpad", "previous",
-                                                       "playPause", "next", "mute", "volumeDown", "volumeUp"])
+    test("Mac keys: every key says in words what it is, but the arrows") {
+        for key in MacKeys.all where !MacKeys.arrows.contains(key) {
+            check(!(key.word ?? "").isEmpty, "\(key.name) has its word on it")
+        }
+        for key in MacKeys.arrows { check(key.symbol != nil && key.word == nil, "\(key.name) is its arrow alone") }
     }
 
-    test("Mac keys: with fn the arrows are Home, Page Up, Page Down and End, and Delete deletes forward") {
-        equal(MacKeys.arrows(fn: false).map { $0.name }, ["left", "up", "down", "right"])
-        equal(MacKeys.arrows(fn: true).map { $0.name }, ["home", "pageUp", "pageDown", "end"])
-        equal(MacKeys.editing(fn: false).map { $0.name }, ["tab", "delete"])
-        equal(MacKeys.editing(fn: true).map { $0.name }, ["tab", "forwardDelete"])
+    test("Mac keys: no row has more keys than the modifiers' four, and no page more than three rows") {
+        equal(Modifier.allCases.count, MacKeys.across)
+        equal(MacKeys.editing.count, MacKeys.across)
+        // (The four that page sit two over two, beside the arrows' inverted T: two rows for both.)
+        equal(MacKeys.paging.map { $0.count }, [2, 2])
+        equal(MacKeys.arrows.map { $0.name }, ["left", "up", "down", "right"])
+        check(MacKeys.media.count <= 3, "the media keys' rows")
+        for row in MacKeys.media { check(row.count <= MacKeys.across, "\(row.map { $0.name })") }
+        equal(MacKeys.rows(MacKeys.function, of: MacKeys.across).map { $0.map { $0.name } },
+              [["f1", "f2", "f3", "f4"], ["f5", "f6", "f7", "f8"], ["f9", "f10", "f11", "f12"]])
+        equal(MacKeys.rows(MacKeys.shortcuts, of: 3).map { $0.count }, [3, 3, 3], "three rows of three shortcuts")
+        equal(MacKeys.rows([1, 2, 3, 4, 5], of: 2), [[1, 2], [3, 4], [5]], "a last row may be short")
+        equal(MacKeys.rows([Int](), of: 4), [])
+    }
+
+    test("Mac keys: no word is longer than its key has room for") {
+        // (A key a quarter of the panel wide, on the narrowest iPhone, has room for ten small letters; one of
+        // fewer in its row for as many more. A shortcut's key is a third wide and its name is larger.)
+        for key in MacKeys.editing + MacKeys.paging.joined() + MacKeys.function {
+            check((key.word ?? "").count <= 10, "\(key.name): \(key.word ?? "")")
+        }
+        for row in MacKeys.media {
+            for key in row { check((key.word ?? "").count <= 40 / row.count, "\(key.name): \(key.word ?? "")") }
+        }
+        for shortcut in MacKeys.shortcuts { check(shortcut.title.count <= 11, shortcut.title) }
+        for page in KeyPage.allCases { check(page.title.count <= 9, page.title) }
+        for modifier in Modifier.allCases { check(modifier.word.count <= 10, modifier.word) }
+    }
+
+    test("Mac keys: the pages, as their tabs read") {
+        equal(KeyPage.allCases.map { $0.title }, ["Keys", "Shortcuts", "Media", "F1–F12"])
+        equal(KeyPage(rawValue: "media"), .media, "a page is known by its name (the simulator's pictures ask for one)")
+    }
+
+    test("Mac keys: the keys page is what an iPhone's keyboard hasn't, the F keys have a page of their own") {
+        equal(MacKeys.editing.map { $0.name }, ["escape", "tab", "delete", "return"])
+        equal(MacKeys.editing.map { $0.word }, ["esc", "tab", "delete", "return"])
+        equal(MacKeys.paging.map { $0.map { $0.name } }, [["home", "pageUp"], ["end", "pageDown"]])
+        equal(MacKeys.function.map { $0.name }, (1...12).map { "f\($0)" })
+        equal(MacKeys.function.map { $0.word }, (1...12).map { "F\($0)" })
+    }
+
+    test("Mac keys: the media page is what's playing and how loud, the display, then windows and apps") {
+        equal(MacKeys.media.map { $0.map { $0.name } }, [["previous", "playPause", "next", "mute"],
+                                                         ["volumeDown", "volumeUp", "brightnessDown", "brightnessUp"],
+                                                         ["missionControl", "launchpad"]])
     }
 
     test("Mac keys: a key struck with modifiers is that key with them, to the Mac Pro") {
-        equal(Commands.lines(MacKeys.command(MacKeys.arrows(fn: false)[0], mods: ["option", "shift"])), ["key 123 aa0000"])
-        equal(Commands.lines(MacKeys.command(MacKeys.top(fn: true)[4], mods: [])), ["key 96 800000"])
-        equal(Commands.lines(MacKeys.command(MacKeys.top(fn: false)[1], mods: [])), ["aux 2"])
+        equal(Commands.lines(MacKeys.command(MacKeys.arrows[0], mods: ["option", "shift"])), ["key 123 aa0000"])
+        equal(Commands.lines(MacKeys.command(MacKeys.function[4], mods: [])), ["key 96 800000"])
+        equal(Commands.lines(MacKeys.command(MacKeys.media[1][3], mods: [])), ["aux 2"])
+        equal(Commands.lines(MacKeys.command(MacKeys.editing[3], mods: [])), ["key 36 0"], "Return, which leaves the panel up")
     }
 
     test("Mac keys: each shortcut strikes what its marks say") {
@@ -171,7 +208,7 @@ func phoneTests() {
             "Close": ("⌘W", ["key 13 100000"]), "Quit": ("⌘Q", ["key 12 100000"]),
             "Force Quit": ("⌥⌘Esc", ["key 53 180000"]), "Copy": ("⌘C", ["key 8 100000"]),
             "Paste": ("⌘V", ["key 9 100000"]), "Undo": ("⌘Z", ["key 6 100000"]),
-            "Select All": ("⌘A", ["key 0 100000"]), "Full Screen": ("⌃⌘F", ["key 3 140000"])]
+            "Full Screen": ("⌃⌘F", ["key 3 140000"])]
         equal(Set(MacKeys.shortcuts.map { $0.title }), Set(want.keys))
         equal(MacKeys.shortcuts.count, want.count, "none twice")
         for shortcut in MacKeys.shortcuts {

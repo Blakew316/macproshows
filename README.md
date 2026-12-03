@@ -35,9 +35,11 @@ Woodruff Remote (`remote-ios/`) is the Mac Pro's trackpad, keyboard and remote: 
   (`remote.key=` in the keys file). The phone uses the direct line whenever it's up and falls back by itself. The
   first time, iOS asks whether the app may find devices on the local network: without that it only goes through
   the Mac Studio.
-- A Mac's own keys. The keyboard panel has the top row (media keys, or F1 to F12 with fn), Control, Option, Command
-  and Shift, the arrows and the common shortcuts. A modifier tapped once goes with the next key; tapped twice it's
-  held on the Mac Pro until tapped again, so the trackpad can Command-click.
+- A Mac's own keys. The keyboard panel has Control, Option, Command and Shift, and under them one of four pages:
+  the keys an iPhone's keyboard hasn't (Esc, Tab, Delete, Return, the arrows, Home to Page Down), the common
+  shortcuts, the media keys, and F1 to F12. Every key has its word on it and each page fits the panel, so nothing
+  is off its edge. A modifier tapped once goes with the next key; tapped twice it's held on the Mac Pro until
+  tapped again, so the trackpad can Command-click.
 - The helper. The pointer and keys are worked by a small app inside Woodruff Watch, Woodruff Watch Control
   (`control/`). It needs macOS's Accessibility permission, given once on the Mac Pro (System Preferences, Security
   & Privacy, Privacy, Accessibility); it asks by itself the first time, and the pointer goes on working through the
