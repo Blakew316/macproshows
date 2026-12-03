@@ -1,8 +1,9 @@
 #!/bin/sh
 # Builds and runs the tests of the Swift that needs neither a Mac's nor an iPhone's own frameworks: Tests/run.sh
-# That's the line between the phone and the Mac Pro (Shared/) and the parts of the Mac Pro's app that only work
-# things out (PURE, below): its key names, the phone's commands as the helper's lines, its line to the helper, its
-# reading of its network.
+# That's the line between the phone and the Mac Pro (Shared/) and the parts of the two apps that only work things
+# out (PURE, below). The Mac Pro's: its key names, the phone's commands as the helper's lines, its line to the
+# helper, its reading of its network. The iPhone's: what it reads of the Mac Pro's state, its Mac keys and
+# modifiers, how it judges its lines.
 # On the Mac Studio it uses Xcode's Swift; anywhere else, the swiftc on the PATH. `Tests/run.sh Wire` runs only the
 # tests with "Wire" in their names.
 set -e
@@ -12,6 +13,7 @@ mkdir -p "$OUT"
 trap 'rm -rf "$OUT"' EXIT
 if command -v xcrun >/dev/null 2>&1; then SWIFTC="xcrun swiftc"; else SWIFTC=swiftc; fi
 PURE="Sources/Keys.swift Sources/Commands.swift Sources/Lan.swift Sources/HelperLine.swift"
+PURE="$PURE remote-ios/Sources/Models.swift remote-ios/Sources/MacKeys.swift remote-ios/Sources/Route.swift"
 $SWIFTC -swift-version 5 -O -o "$OUT/tests" Shared/*.swift $PURE Tests/*.swift
 # The helper itself with a stand-in for the Mac (control/tests/serve.c), for the tests of the app and it together.
 if command -v "${CC:-cc}" >/dev/null 2>&1; then

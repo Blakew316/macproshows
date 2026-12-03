@@ -13,10 +13,13 @@ struct WoodruffRemoteApp: App {
                 .environmentObject(keyboard)
                 .preferredColorScheme(.dark)
                 .onChange(of: phase) { _, now in
-                    if now == .active { hub.start() } else { hub.stop() }
+                    // The lines to the Mac Pro stay up while the app is only covered for a moment (Control Centre,
+                    // a call coming in): they end when it leaves the screen, and what it held there is let go.
+                    if now == .active { hub.start() } else if now == .background { keyboard.letGo(); hub.stop() }
                 }
                 .onAppear { keyboard.hub = hub; hub.start() }
                 .onChange(of: hub.state.typing) { _, box in keyboard.update(box) }
+                .onChange(of: hub.online && hub.state.locked == true) { _, locked in keyboard.locked(locked) }
         }
     }
 }
@@ -47,14 +50,30 @@ struct RootView: View {
     }
 }
 
-/// Whether the Mac Pro is there: a small glass chip; beside it, Update when there's a newer build of this app.
+/// Whether the Mac Pro is there: a small glass chip, which opens the Mac Pro's sheet. Beside it, the modifier keys
+/// held on the Mac Pro (a tap lets them go), and Update when there's a newer build of this app.
 struct StatusChip: View {
     @EnvironmentObject var hub: Hub
+    @EnvironmentObject var keyboard: KeyboardModel
     @Environment(\.openURL) private var openURL
+    @State private var showing = false
 
     var body: some View {
         HStack(spacing: 8) {
-            chip
+            Button { showing = true } label: { chip }
+                .buttonStyle(PressScale())
+            if !held.isEmpty {
+                Button { keyboard.letGo() } label: {
+                    Text(held.map { $0.mark }.joined() + " held").font(.footnote.weight(.bold))
+                        .padding(.horizontal, 12).padding(.vertical, 7)
+                        .foregroundStyle(.black)
+                        .background(Capsule().fill(Look.cyan))
+                }
+                .buttonStyle(PressScale())
+                .accessibilityLabel(held.map { $0.spoken }.joined(separator: ", ") + " held on the Mac Pro")
+                .accessibilityHint("Lets go")
+                .transition(.scale.combined(with: .opacity))
+            }
             if let link = hub.update {
                 Button { openURL(link) } label: {
                     Text("Update").font(.footnote.weight(.bold))
@@ -67,27 +86,37 @@ struct StatusChip: View {
             }
         }
         .animation(.spring(response: 0.35), value: hub.update)
+        .animation(.spring(response: 0.35), value: held)
+        .sheet(isPresented: $showing) {
+            MacProSheet(reach: hub.reach).environmentObject(hub).environmentObject(keyboard)
+        }
     }
 
     private var chip: some View {
         HStack(spacing: 7) {
             Circle().fill(colour).frame(width: 7, height: 7)
-            Text(words).font(.footnote.weight(.semibold))
+            Text(standing.words).font(.footnote.weight(.semibold))
         }
         .padding(.horizontal, 12).padding(.vertical, 7)
         .glassEffect(.regular, in: .capsule)
-        .animation(.easeInOut(duration: 0.3), value: words)
+        .animation(.easeInOut(duration: 0.3), value: standing.words)
+    }
+
+    private var standing: Standing {
+        return Standing.of(configured: hub.configured, reached: hub.reached, online: hub.online, locked: hub.state.locked == true)
+    }
+
+    /// The modifier keys the Mac Pro is keeping down.
+    private var held: [Modifier] {
+        return Modifier.allCases.filter { keyboard.modifiers.hold($0) == .held }
     }
 
     private var colour: Color {
-        if !hub.configured || !hub.reached { return .red }
-        return hub.online ? .green : .orange
-    }
-
-    private var words: String {
-        if !hub.configured { return "No remote key" }
-        if !hub.reached { return "No connection" }
-        return hub.online ? "Mac Pro" : "Mac Pro is off"
+        switch standing.level {
+        case .good: return .green
+        case .waiting: return .orange
+        case .bad: return .red
+        }
     }
 }
 
