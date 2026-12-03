@@ -42,9 +42,7 @@ struct MacProSheet: View {
 
     /// How it's reached, and how long a ping takes there and back.
     private var line: String {
-        if !hub.configured { return "This build has no remote key" }
-        if !hub.online { return hub.reached ? "Not answering" : "No connection to the Mac Studio" }
-        return [reach.way.words, reach.delay.map { "\($0) ms" }].compactMap { $0 }.joined(separator: " · ")
+        return Way.line(configured: hub.configured, reached: hub.reached, online: hub.online, way: reach.way, delay: reach.delay)
     }
 
     private var awake: Binding<Bool> {
@@ -96,7 +94,7 @@ struct MacProSheet: View {
             if let app = hub.state.app { fact("In front", app) }
             fact("Pointer and keys", hub.state.control == true ? "Allowed" : hub.state.pointer == true ? "Pointer only" : "Not allowed yet")
             if let wakes = hub.state.womp { fact("Wakes for the network", wakes ? "Yes" : "No") }
-            if let build = hub.state.build { fact("Builds", "Woodruff Watch \(build) · Remote \(mine)") }
+            if let build = hub.state.build { fact("Builds", "Woodruff Watch \(build) · Remote \(ownBuild())") }
         }
         .padding(.top, 6)
         if hub.state.control != true {
@@ -136,11 +134,6 @@ struct MacProSheet: View {
             Text("It's asleep or off, or Woodruff Watch isn't open on it. Only a Mac Pro that's asleep, and set to wake for network access, wakes from here.")
                 .foregroundStyle(.secondary)
         }
-    }
-
-    /// This app's build.
-    private var mine: String {
-        return Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
     }
 
     /// One thing known of the Mac Pro, as a row of the sheet.

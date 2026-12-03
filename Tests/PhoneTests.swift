@@ -1,10 +1,11 @@
 import Foundation
 
 // The iPhone app's side of things, where it needs no iPhone to check (remote-ios/Sources/Models.swift, MacKeys.swift,
-// Route.swift, PasswordOffer.swift and Holding.swift): what it reads of the Mac Pro's state, its modifier keys, the
-// pages of Mac keys on its keyboard panel, how it judges its lines, when it asks for the Mac Pro's password, and
-// what it says of what it holds down there. The keys and commands it sends are put through the Mac Pro's own reading of them
-// (Sources/Commands.swift), so the two apps can't come to mean different things by a name.
+// MacCommands.swift, Prefs.swift, Route.swift, PasswordOffer.swift and Holding.swift): what it reads of the Mac
+// Pro's state, its modifier keys, the Mac keys it has, the Commands page's list and its search, what the Settings
+// page's choices do to the trackpad, how it judges its lines, when it asks for the Mac Pro's password, and what it
+// says of what it holds down there. The keys and commands it sends are put through the Mac Pro's own reading of
+// them (Sources/Commands.swift), so the two apps can't come to mean different things by a name.
 
 func phoneTests() {
     test("Phone: it reads the state the Mac Pro sends") {
@@ -66,6 +67,16 @@ func phoneTests() {
         for way in [Way.direct, .meeting, .asking, .down] { check(!way.words.isEmpty, way.rawValue) }
     }
 
+    test("Phone: how the Mac Pro is reached, as its sheet and the Settings page say it") {
+        equal(Way.line(configured: false, reached: true, online: true, way: .direct, delay: 4), "This build has no remote key")
+        equal(Way.line(configured: true, reached: true, online: false, way: .asking, delay: nil), "Not answering")
+        equal(Way.line(configured: true, reached: false, online: false, way: .down, delay: nil), "No connection to the Mac Studio")
+        equal(Way.line(configured: true, reached: true, online: true, way: .direct, delay: 12), "Connected on this network · 12 ms")
+        equal(Way.line(configured: true, reached: true, online: true, way: .meeting, delay: nil), "Connected through the Mac Studio")
+        equal(Way.line(configured: true, reached: false, online: true, way: .direct, delay: 3), "Connected on this network · 3 ms",
+              "at home with the internet down it's still reached")
+    }
+
     test("Phone: a line is given up on after four beats of silence, and never before four seconds") {
         check(!Quiet.dead(silence: 3.9, beat: 1))
         check(Quiet.dead(silence: 4.1, beat: 1))
@@ -88,7 +99,7 @@ func phoneTests() {
         mods.tap(.command, at: 10)
         equal(mods.hold(.command), .once)
         equal(mods.names, ["command"])
-        equal(mods.held, [], "the Mac Pro isn't told to keep it down")
+        equal(mods.held, [], "not held until it's tapped again")
         equal(mods.strike(), ["command"])
         equal(mods.hold(.command), .off, "let go once a key was struck with it")
         equal(mods.strike(), [])
@@ -131,11 +142,25 @@ func phoneTests() {
         equal(mods.held, [])
     }
 
-    test("Mac keys: every key on the phone's pages is one the Mac Pro knows") {
+    test("Modifiers: one down for the next key is down on the Mac Pro meanwhile, so a click finds it there") {
+        var mods = Modifiers()
+        mods.tap(.option, at: 5)
+        equal(mods.kept, ["option"], "kept down there, though only for one key or click")
+        equal(mods.held, [], "and not as one that stays")
+        equal(mods.strike(), ["option"], "the click (or the key) it goes with")
+        equal(mods.kept, [], "then it's let go")
+        mods.tap(.shift, at: 6)
+        mods.tap(.shift, at: 6.2)
+        mods.tap(.command, at: 7)
+        equal(mods.kept, ["command", "shift"])
+        _ = mods.strike()
+        equal(mods.kept, ["shift"], "one that stays is kept through it")
+    }
+
+    test("Mac keys: every key the phone has is one the Mac Pro knows") {
         equal(Set(MacKeys.all.map { $0.name }).count, MacKeys.all.count, "no key twice")
         for key in MacKeys.all {
-            let command = MacKeys.command(key, mods: [])
-            check(Commands.own.contains(key.name) || !Commands.lines(command).isEmpty, "the Mac Pro knows \(key.name)")
+            check(!Commands.lines(MacKeys.command(key, mods: [])).isEmpty, "the Mac Pro knows \(key.name)")
             check(!key.spoken.isEmpty, "\(key.name) has a name to be read out")
         }
     }
@@ -147,86 +172,216 @@ func phoneTests() {
         for key in MacKeys.arrows { check(key.symbol != nil && key.word == nil, "\(key.name) is its arrow alone") }
     }
 
-    test("Mac keys: no row has more keys than the modifiers' four, and no page more than three rows") {
-        equal(Modifier.allCases.count, MacKeys.across)
-        equal(MacKeys.editing.count, MacKeys.across)
-        // (The four that page sit two over two, beside the arrows' inverted T: two rows for both.)
-        equal(MacKeys.paging.map { $0.count }, [2, 2])
-        equal(MacKeys.arrows.map { $0.name }, ["left", "up", "down", "right"])
-        check(MacKeys.media.count <= 3, "the media keys' rows")
-        for row in MacKeys.media { check(row.count <= MacKeys.across, "\(row.map { $0.name })") }
-        equal(MacKeys.rows(MacKeys.function, of: MacKeys.across).map { $0.map { $0.name } },
-              [["f1", "f2", "f3", "f4"], ["f5", "f6", "f7", "f8"], ["f9", "f10", "f11", "f12"]])
-        equal(MacKeys.rows(MacKeys.shortcuts, of: 3).map { $0.count }, [3, 3, 3], "three rows of three shortcuts")
-        equal(MacKeys.rows([1, 2, 3, 4, 5], of: 2), [[1, 2], [3, 4], [5]], "a last row may be short")
-        equal(MacKeys.rows([Int](), of: 4), [])
+    test("Mac keys: Escape and the modifiers make one row of five, and so do Tab and the arrows") {
+        equal(1 + Modifier.allCases.count, MacKeys.across)
+        equal(MacKeys.escape.name, "escape")
+        equal(MacKeys.typing.map { $0.name }, ["tab", "left", "up", "down", "right"])
+        equal(MacKeys.typing.count, MacKeys.across)
+    }
+
+    test("Mac keys: the Commands page has the keys an iPhone's keyboard hasn't four to a row, then F1 to F12") {
+        equal(MacKeys.board.map { $0.name }, ["escape", "tab", "delete", "return", "home", "end", "pageUp", "pageDown",
+                                              "left", "up", "down", "right"])
+        equal(MacKeys.board.count % MacKeys.columns, 0, "no row of them is short")
+        equal(MacKeys.function.map { $0.name }, (1...12).map { "f\($0)" })
+        equal(MacKeys.function.map { $0.word }, (1...12).map { "F\($0)" })
+        equal(MacKeys.function.count % MacKeys.columns, 0, "nor of these")
     }
 
     test("Mac keys: no word is longer than its key has room for") {
-        // (A key a quarter of the panel wide, on the narrowest iPhone, has room for ten small letters; one of
-        // fewer in its row for as many more. A shortcut's key is a third wide and its name is larger.)
-        for key in MacKeys.editing + MacKeys.paging.joined() + MacKeys.function {
-            check((key.word ?? "").count <= 10, "\(key.name): \(key.word ?? "")")
-        }
-        for row in MacKeys.media {
-            for key in row { check((key.word ?? "").count <= 40 / row.count, "\(key.name): \(key.word ?? "")") }
-        }
-        for shortcut in MacKeys.shortcuts { check(shortcut.title.count <= 11, shortcut.title) }
-        for page in KeyPage.allCases { check(page.title.count <= 9, page.title) }
-        for modifier in Modifier.allCases { check(modifier.word.count <= 10, modifier.word) }
-    }
-
-    test("Mac keys: a key's word goes beside its symbol only where the key is two columns wide") {
-        // (The media page's last row: two keys across the panel's four columns.)
-        check(MacKeys.beside(MacKeys.media[2].count), "Mission Control and Launchpad")
-        // (The four that page are two to a row as well, but in half the panel: a column each, like a modifier.
-        // Beside its symbol "page up" was cut to "page…" there.)
-        for row in MacKeys.paging { check(!MacKeys.beside(row.count, columns: 2), "\(row.map { $0.name })") }
-        check(!MacKeys.beside(MacKeys.editing.count), "four to a row")
-        check(!MacKeys.beside(3), "three to a row")
-        check(!MacKeys.beside(0), "no keys")
-    }
-
-    test("Mac keys: the pages, as their tabs read") {
-        equal(KeyPage.allCases.map { $0.title }, ["Keys", "Shortcuts", "Media", "F1–F12"])
-        equal(KeyPage(rawValue: "media"), .media, "a page is known by its name (the simulator's pictures ask for one)")
-    }
-
-    test("Mac keys: the keys page is what an iPhone's keyboard hasn't, the F keys have a page of their own") {
-        equal(MacKeys.editing.map { $0.name }, ["escape", "tab", "delete", "return"])
-        equal(MacKeys.editing.map { $0.word }, ["esc", "tab", "delete", "return"])
-        equal(MacKeys.paging.map { $0.map { $0.name } }, [["home", "pageUp"], ["end", "pageDown"]])
-        equal(MacKeys.function.map { $0.name }, (1...12).map { "f\($0)" })
-        equal(MacKeys.function.map { $0.word }, (1...12).map { "F\($0)" })
-    }
-
-    test("Mac keys: the media page is what's playing and how loud, the display, then windows and apps") {
-        equal(MacKeys.media.map { $0.map { $0.name } }, [["previous", "playPause", "next", "mute"],
-                                                         ["volumeDown", "volumeUp", "brightnessDown", "brightnessUp"],
-                                                         ["missionControl", "launchpad"]])
+        // (On the narrowest iPhone a key a fifth of a row wide has room for seven small letters, and one a quarter
+        // of the page wide for ten.)
+        for modifier in Modifier.allCases { check(modifier.word.count <= 7, modifier.word) }
+        for key in [MacKeys.escape] + MacKeys.typing { check((key.word ?? "").count <= 7, "\(key.name): \(key.word ?? "")") }
+        for key in MacKeys.board + MacKeys.function { check((key.word ?? "").count <= 10, "\(key.name): \(key.word ?? "")") }
     }
 
     test("Mac keys: a key struck with modifiers is that key with them, to the Mac Pro") {
         equal(Commands.lines(MacKeys.command(MacKeys.arrows[0], mods: ["option", "shift"])), ["key 123 aa0000"])
         equal(Commands.lines(MacKeys.command(MacKeys.function[4], mods: [])), ["key 96 800000"])
-        equal(Commands.lines(MacKeys.command(MacKeys.media[1][3], mods: [])), ["aux 2"])
-        equal(Commands.lines(MacKeys.command(MacKeys.editing[3], mods: [])), ["key 36 0"], "Return, which leaves the panel up")
+        equal(Commands.lines(MacKeys.command(MacKeys.escape, mods: [])), ["key 53 0"])
+        equal(Commands.lines(MacKeys.command(MacKeys.board[3], mods: [])), ["key 36 0"], "Return, which leaves the panel as it is")
     }
 
-    test("Mac keys: each shortcut strikes what its marks say") {
-        let want: [String: (String, [String])] = [
-            "Spotlight": ("⌘Space", ["key 49 100000"]), "Switch App": ("⌘⇥", ["key 48 100000"]),
-            "Close": ("⌘W", ["key 13 100000"]), "Quit": ("⌘Q", ["key 12 100000"]),
-            "Force Quit": ("⌥⌘Esc", ["key 53 180000"]), "Copy": ("⌘C", ["key 8 100000"]),
-            "Paste": ("⌘V", ["key 9 100000"]), "Undo": ("⌘Z", ["key 6 100000"]),
-            "Full Screen": ("⌃⌘F", ["key 3 140000"])]
-        equal(Set(MacKeys.shortcuts.map { $0.title }), Set(want.keys))
-        equal(MacKeys.shortcuts.count, want.count, "none twice")
-        for shortcut in MacKeys.shortcuts {
-            guard let (marks, lines) = want[shortcut.title] else { continue }
-            equal(shortcut.marks, marks, shortcut.title)
-            equal(Commands.lines(shortcut.command), lines, shortcut.title)
+    test("Mac keys: a key and its modifiers, written as a Mac's menus write them") {
+        equal(MacKeys.marks("escape", [.command, .option]), "⌥⌘⎋", "Control, Option, Shift, Command, then the key")
+        equal(MacKeys.marks("z", [.command, .shift]), "⇧⌘Z")
+        equal(MacKeys.marks("space", [.command]), "⌘Space")
+        equal(MacKeys.marks("tab", [.command]), "⌘⇥")
+        equal(MacKeys.marks("up", [.control]), "⌃↑")
+        equal(MacKeys.marks("3", [.shift, .command]), "⇧⌘3")
+        equal(MacKeys.marks("f5", []), "F5")
+        equal(MacKeys.marks("playPause", []), "", "a media key has no mark of its own")
+    }
+
+    // Every row the Commands page can show: its groups', and a film's while one is on.
+    let rows = MacCommands.groups.flatMap { $0.rows } + MacCommands.playing(paused: false).rows
+        + MacCommands.playing(paused: true).rows.filter { $0.title == "Play" }
+    func row(_ title: String) -> MacCommand {
+        guard let found = rows.first(where: { $0.title == title }) else {
+            check(false, "there is a command called \(title)")
+            return MacCommand(title: title, symbol: "", doing: .op(""))
         }
+        return found
+    }
+
+    test("Commands: the page's groups, in its order: lists of commands first, then the keys") {
+        equal(MacCommands.groups.map { $0.title }, ["Windows", "Apps", "System", "Edit", "Media", "Keys", "F1–F12"])
+        for group in MacCommands.groups { check(group.rows.isEmpty != group.keys.isEmpty, "\(group.title) is a list or keys, not both") }
+        equal(MacCommands.groups[5].keys, MacKeys.board)
+        equal(MacCommands.groups[6].keys, MacKeys.function)
+        equal(MacCommands.groups[0].rows.map { $0.title }, ["Mission Control", "Close Window", "Minimize", "Full Screen"])
+        equal(MacCommands.groups[1].rows.map { $0.title }, ["Switch App", "Spotlight", "Launchpad", "Quit App", "Force Quit…"])
+        equal(MacCommands.groups[2].rows.map { $0.title }, ["Screenshot", "Lock Screen", "Sleep Display"])
+    }
+
+    test("Commands: no two have one name, and each has its picture") {
+        equal(Set(rows.map { $0.title }).count, rows.count, "no name twice")
+        for command in rows { check(!command.symbol.isEmpty, "\(command.title) has a symbol") }
+    }
+
+    test("Commands: every one is something the Mac Pro carries out") {
+        // (What isn't a key is one of Woodruff Watch's own commands, which only its app's own file names. None of
+        // that file builds without a Mac, so it's read here as text: the tests run from the repository's root.)
+        let app = (try? String(contentsOfFile: "Sources/Remote.swift", encoding: .utf8)) ?? ""
+        check(!app.isEmpty, "Sources/Remote.swift is there to read")
+        for command in rows {
+            switch command.doing {
+            case let .key(name, _):
+                check(Commands.own.contains(name) || !Commands.lines(command.command()).isEmpty, "the Mac Pro knows \(name)")
+            case let .op(name):
+                check(app.contains("case \"\(name)\":"), "Woodruff Watch carries out \(name)")
+                equal(command.command()["op"] as? String, name)
+                equal(command.command().count, 1, "\(name) is all that's sent")
+            case let .seek(by):
+                check(app.contains("case \"seek\":"), "Woodruff Watch moves a film on")
+                equal(command.command()["op"] as? String, "seek")
+                equal(command.command()["by"] as? Double, by)
+            }
+        }
+    }
+
+    test("Commands: each is marked as a Mac's menus mark it") {
+        let want = ["Mission Control": "⌃↑", "Close Window": "⌘W", "Minimize": "⌘M", "Full Screen": "⌃⌘F",
+                    "Switch App": "⌘⇥", "Spotlight": "⌘Space", "Launchpad": "", "Quit App": "⌘Q", "Force Quit…": "⌥⌘⎋",
+                    "Screenshot": "⇧⌘3", "Lock Screen": "⌃⌘Q", "Sleep Display": "",
+                    "Copy": "⌘C", "Paste": "⌘V", "Cut": "⌘X", "Undo": "⌘Z", "Redo": "⇧⌘Z", "Select All": "⌘A",
+                    "Play/Pause": "", "Next": "", "Previous": "", "Volume Up": "", "Volume Down": "", "Mute": ""]
+        let listed = MacCommands.groups.flatMap { $0.rows }
+        equal(Set(listed.map { $0.title }), Set(want.keys))
+        for command in listed { equal(command.marks, want[command.title] ?? "?", command.title) }
+        for command in MacCommands.playing(paused: false).rows { equal(command.marks, "", command.title) }
+    }
+
+    test("Commands: what each strikes, to the Mac Pro") {
+        let want = ["Close Window": "key 13 100000", "Minimize": "key 46 100000", "Full Screen": "key 3 140000",
+                    "Switch App": "key 48 100000", "Spotlight": "key 49 100000", "Quit App": "key 12 100000",
+                    "Force Quit…": "key 53 180000", "Screenshot": "key 20 120000", "Copy": "key 8 100000",
+                    "Paste": "key 9 100000", "Cut": "key 7 100000", "Undo": "key 6 100000", "Redo": "key 6 120000",
+                    "Select All": "key 0 100000", "Next": "aux 17", "Previous": "aux 18"]
+        for (title, line) in want { equal(Commands.lines(row(title).command()), [line], title) }
+        // (Woodruff Watch's own to carry out: it opens Mission Control and Launchpad by name, whatever their
+        // shortcuts are set to, and what plays and how loud are its own to say.)
+        let own = ["Mission Control": "missionControl", "Launchpad": "launchpad", "Play/Pause": "playPause",
+                   "Volume Up": "volumeUp", "Volume Down": "volumeDown", "Mute": "mute"]
+        for (title, key) in own {
+            equal(row(title).command()["key"] as? String, key, title)
+            check(Commands.own.contains(key), "\(key) is Woodruff Watch's own")
+        }
+        equal(row("Lock Screen").command()["op"] as? String, "lock")
+        equal(row("Sleep Display").command()["op"] as? String, "displaySleep")
+    }
+
+    test("Commands: a film's own, while one is on: Pause while it plays and Play while it's paused") {
+        equal(MacCommands.playing(paused: false).title, "Now Playing")
+        equal(MacCommands.playing(paused: false).rows.map { $0.title },
+              ["Pause", "Back 10 Seconds", "Forward 10 Seconds", "Film Full Screen", "Close Film"])
+        equal(MacCommands.playing(paused: true).rows.map { $0.title },
+              ["Play", "Back 10 Seconds", "Forward 10 Seconds", "Film Full Screen", "Close Film"])
+        equal(row("Pause").command()["op"] as? String, "toggle")
+        equal(row("Play").command()["op"] as? String, "toggle")
+        equal(row("Back 10 Seconds").command()["by"] as? Double, -10)
+        equal(row("Forward 10 Seconds").command()["by"] as? Double, 10)
+        equal(row("Film Full Screen").command()["op"] as? String, "fullscreen")
+        equal(row("Close Film").command()["op"] as? String, "close")
+    }
+
+    test("Commands: a modifier that's down goes with a key, in the keyboard's order and never twice") {
+        let switchApp = row("Switch App")
+        equal(Commands.lines(switchApp.command(with: ["shift"])), ["key 48 120000"], "Shift, to go back through the apps:")
+        equal(switchApp.command(with: ["command"])["mods"] as? [String], ["command"])
+        equal(switchApp.command(with: ["shift", "control"])["mods"] as? [String], ["control", "command", "shift"])
+        equal(row("Next").command()["mods"] as? [String], nil, "none down, none sent")
+        equal(row("Lock Screen").command(with: ["shift"]).count, 1, "what isn't a key takes none")
+    }
+
+    test("Commands: locking it and putting its display out are this phone's own doing (no password is asked for after)") {
+        equal(rows.filter { $0.putsAway }.map { $0.title }, ["Lock Screen", "Sleep Display"])
+    }
+
+    test("Commands: the Mac page's strip is Escape and four of the list's own") {
+        equal(MacCommands.strip.map { $0.word ?? "" }, ["esc", "windows", "apps", "spotlight"])
+        equal(Commands.lines(MacCommands.strip[0].command()), ["key 53 0"])
+        equal(MacCommands.strip.dropFirst().map { $0.title }, ["Mission Control", "Launchpad", "Spotlight"])
+        for key in MacCommands.strip.dropFirst() { equal(key.doing, row(key.title).doing, key.title) }
+        for key in MacCommands.strip { check((key.word ?? "").count <= 9, "\(key.title): its word fits a key a fifth of the page wide") }
+    }
+
+    test("Commands: searching finds a command by its name, a key by what it's called, a group by its own") {
+        func found(_ query: String) -> [String] {
+            return MacCommands.matching(query, in: MacCommands.groups).flatMap { $0.rows.map { $0.title } + $0.keys.map { $0.spoken } }
+        }
+        equal(found("quit"), ["Quit App", "Force Quit…"])
+        equal(found("  SPOT "), ["Spotlight"], "whatever its capitals, and the spaces around it")
+        equal(found("force quit"), ["Force Quit…"], "every word has to be in it")
+        equal(found("vol up"), ["Volume Up"])
+        equal(found("page"), ["Page up", "Page down"])
+        equal(found("f1"), ["F1", "F10", "F11", "F12"], "not all twelve, though their group is called F1–F12")
+        equal(found("zzz"), [])
+        equal(MacCommands.matching("media", in: MacCommands.groups).map { $0.title }, ["Media"])
+        equal(found("media").count, 6, "a group's own name brings all of it")
+        equal(MacCommands.matching("window", in: MacCommands.groups).first?.rows.map { $0.title }, ["Close Window"],
+              "but a command's name comes before its group's")
+        equal(MacCommands.matching("", in: MacCommands.groups), MacCommands.groups, "nothing asked for, nothing left out")
+        equal(MacCommands.matching("   ", in: MacCommands.groups).count, MacCommands.groups.count)
+        equal(MacCommands.matching("pause", in: [MacCommands.playing(paused: false)] + MacCommands.groups).map { $0.title },
+              ["Now Playing", "Media"], "a film's own are found while one is on")
+    }
+
+    test("Trackpad: at the usual tracking speed the pointer goes as it always did; at the ends, half and twice as far") {
+        func near(_ a: Double, _ b: Double, _ what: String = "") { check(abs(a - b) < 1e-9, "\(what) \(a) is \(b)") }
+        near(Tracking.factor(Tracking.usual), 1)
+        near(Tracking.factor(0), 0.5)
+        near(Tracking.factor(1), 2)
+        near(Tracking.factor(-3), 0.5, "never slower than the slowest:")
+        near(Tracking.factor(7), 2, "nor faster than the fastest:")
+        near(Tracking.gain(stroke: 0, setting: Tracking.usual), 1.6)
+        near(Tracking.gain(stroke: 40, setting: Tracking.usual), 5.2, "a faster stroke goes further:")
+        near(Tracking.gain(stroke: 400, setting: Tracking.usual), 5.2, "up to a point:")
+        near(Tracking.gain(stroke: 10, setting: 1), 2 * Tracking.gain(stroke: 10, setting: Tracking.usual))
+        check(Tracking.factor(0.75) > Tracking.factor(0.5) && Tracking.factor(0.5) > Tracking.factor(0.25), "it rises all the way")
+    }
+
+    test("Trackpad: natural scrolling moves the page with the fingers; without it, against them") {
+        equal(Tracking.scroll(12, natural: true), 24)
+        equal(Tracking.scroll(-3, natural: true), -6)
+        equal(Tracking.scroll(12, natural: false), -24)
+        equal(Tracking.scroll(0, natural: false), 0)
+    }
+
+    test("Settings: nothing is posed unless the launch asks; what it asks for is shown, the rest as it comes") {
+        check(Prefs.posed(nil).isEmpty, "an ordinary launch changes nothing")
+        let all = Prefs.posed("strip,closed")
+        equal(all[Prefs.strip] as? Bool, true)
+        equal(all[Prefs.edgeOpen] as? Bool, false)
+        equal(all[Prefs.modifierKeys] as? Bool, true)
+        equal(all[Prefs.keyboardButton] as? Bool, true)
+        let bare = Prefs.posed("bare")
+        equal(bare[Prefs.strip] as? Bool, false)
+        equal(bare[Prefs.modifierKeys] as? Bool, false)
+        equal(bare[Prefs.keyboardButton] as? Bool, false)
+        equal(Set([Prefs.strip, Prefs.modifierKeys, Prefs.keyboardButton, Prefs.edgeOpen, Prefs.speed, Prefs.natural,
+                   Prefs.askPassword]).count, 7, "each setting is kept under a name of its own")
     }
 
     test("The password: asked for once when the Mac Pro is there and locked, and again the next time it locks") {

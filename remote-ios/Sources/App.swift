@@ -6,6 +6,12 @@ struct WoodruffRemoteApp: App {
     @StateObject private var keyboard = KeyboardModel()
     @Environment(\.scenePhase) private var phase
 
+    init() {
+        // (For pictures from the simulator: what `-show` asks to see on the Mac page stands in for the choices
+        // kept, for this launch only. An ordinary launch asks for nothing.)
+        UserDefaults.standard.register(defaults: Prefs.posed(UserDefaults.standard.string(forKey: "show")))
+    }
+
     var body: some Scene {
         WindowGroup {
             RootView()
@@ -27,19 +33,22 @@ struct WoodruffRemoteApp: App {
     }
 }
 
-/// The tabs, for the Mac Pro: Trackpad (where it opens), Remote, Watch, and Search on its own.
+/// The tabs, for the Mac Pro: Mac (its trackpad, where the app opens), Watch, Commands and Settings, and Search
+/// on its own.
 struct RootView: View {
-    // (`-tab remote` opens on another tab: for looking at each in the simulator.)
-    @State private var tab = UserDefaults.standard.string(forKey: "tab") ?? "trackpad"
+    // (`-tab commands` opens on another tab: for looking at each in the simulator.)
+    @State private var tab = UserDefaults.standard.string(forKey: "tab") ?? "mac"
     @State private var opened: Item?
     @EnvironmentObject var hub: Hub
+    @EnvironmentObject var keyboard: KeyboardModel
 
     var body: some View {
         ZStack {
         TabView(selection: $tab) {
-            Tab("Trackpad", systemImage: "rectangle", value: "trackpad") { TrackpadView() }
-            Tab("Remote", systemImage: "av.remote.fill", value: "remote") { RemoteView() }
+            Tab("Mac", systemImage: "desktopcomputer", value: "mac") { TrackpadView() }
             Tab("Watch", systemImage: "play.tv.fill", value: "watch") { WatchView(open: { opened = $0 }) }
+            Tab("Commands", systemImage: "command", value: "commands") { CommandsView() }
+            Tab("Settings", systemImage: "gearshape.fill", value: "settings") { SettingsView(reach: hub.reach) }
             Tab("Search", systemImage: "magnifyingglass", value: "search", role: .search) { SearchView(open: { opened = $0 }) }
         }
         .tint(Look.ice)
@@ -47,14 +56,17 @@ struct RootView: View {
         .ignoresSafeArea(.keyboard)
             KeyboardPanel()
         }
+        // Each key and command touched is felt, whichever page it's on.
+        .sensoryFeedback(.impact(weight: .light), trigger: keyboard.struck)
         .sheet(item: $opened) { t in
-            TitleSheet(item: t) { tab = "remote" }.environmentObject(hub)
+            // (What was put on is watched from the Mac page: its trackpad, with the film's own on Commands.)
+            TitleSheet(item: t) { tab = "mac" }.environmentObject(hub)
         }
     }
 }
 
 /// Whether the Mac Pro is there: a small glass chip, which opens the Mac Pro's sheet. Beside it, the modifier keys
-/// held on the Mac Pro (a tap lets them go), and Update when there's a newer build of this app.
+/// that are down on the Mac Pro (a tap lets them go), and Update when there's a newer build of this app.
 struct StatusChip: View {
     @EnvironmentObject var hub: Hub
     @EnvironmentObject var keyboard: KeyboardModel
@@ -97,7 +109,7 @@ struct StatusChip: View {
 
     private var chip: some View {
         HStack(spacing: 7) {
-            Circle().fill(colour).frame(width: 7, height: 7)
+            Circle().fill(standing.level.colour).frame(width: 7, height: 7)
             Text(standing.words).font(.footnote.weight(.semibold))
         }
         .padding(.horizontal, 12).padding(.vertical, 7)
@@ -109,13 +121,17 @@ struct StatusChip: View {
         return Standing.of(configured: hub.configured, reached: hub.reached, online: hub.online, locked: hub.state.locked == true)
     }
 
-    /// The modifier keys the Mac Pro is keeping down.
+    /// The modifier keys that are down on the Mac Pro, for one key or click or until they're tapped again: the
+    /// next command on any page goes with them.
     private var held: [Modifier] {
-        return Modifier.allCases.filter { keyboard.modifiers.hold($0) == .held }
+        return Modifier.allCases.filter { keyboard.modifiers.hold($0) != .off }
     }
+}
 
-    private var colour: Color {
-        switch standing.level {
+extension Standing.Level {
+    /// The dot beside the news: green when it's good, orange while it's waited for, red when it's bad.
+    var colour: Color {
+        switch self {
         case .good: return .green
         case .waiting: return .orange
         case .bad: return .red
@@ -181,6 +197,42 @@ struct PillButton: View {
         }
         .buttonStyle(PressScale(scale: 0.95))
     }
+}
+
+/// The app's text field: a capsule, saying what it's for until something's typed, with a key that empties it.
+/// [symbol] stands before the text (the search's glass); [submit] is its keyboard's last key, and [onSubmit] what
+/// that key does.
+struct CapsuleField: View {
+    @Binding var text: String
+    var prompt: String
+    var symbol: String? = nil
+    var submit: SubmitLabel = .done
+    var focused: FocusState<Bool>.Binding
+    var onSubmit: () -> Void = {}
+
+    var body: some View {
+        HStack(spacing: 10) {
+            if let symbol { Image(systemName: symbol).foregroundStyle(.secondary) }
+            TextField("", text: $text, prompt: Text(prompt).foregroundStyle(.secondary))
+                .font(.body)
+                .focused(focused)
+                .submitLabel(submit)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                .onSubmit(onSubmit)
+            if !text.isEmpty {
+                Button { text = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+                    .accessibilityLabel("Clear")
+            }
+        }
+        .padding(.horizontal, 16).frame(height: 48)
+        .background(Capsule().fill(.white.opacity(0.1)))
+    }
+}
+
+/// This app's build, as its own bundle numbers it.
+func ownBuild() -> String {
+    return Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
 }
 
 func remaining(_ pos: Double?, _ dur: Double?) -> String {

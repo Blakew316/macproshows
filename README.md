@@ -27,7 +27,8 @@ in `~/Library/Logs/macproshows-relay.log`). The Mac Studio has to be on for 4K f
 
 ## The iPhone remote
 
-Woodruff Remote (`remote-ios/`) is the Mac Pro's trackpad, keyboard and remote: the Mac Pro has no others.
+Woodruff Remote (`remote-ios/`) is the Mac Pro's trackpad and keyboard: the Mac Pro has no others. It has four
+pages and the library's search: Mac (the trackpad), Watch, Commands and Settings.
 
 - Two ways in. From anywhere, the phone and the Mac Pro meet at the Mac Studio (`relay/remote.py`, port 8792,
   reached through Tailscale Funnel). On the home network the phone also connects straight to the Mac Pro (port
@@ -35,11 +36,17 @@ Woodruff Remote (`remote-ios/`) is the Mac Pro's trackpad, keyboard and remote: 
   (`remote.key=` in the keys file). The phone uses the direct line whenever it's up and falls back by itself. The
   first time, iOS asks whether the app may find devices on the local network: without that it only goes through
   the Mac Studio.
-- A Mac's own keys. The keyboard panel has Control, Option, Command and Shift, and under them one of four pages:
-  the keys an iPhone's keyboard hasn't (Esc, Tab, Delete, Return, the arrows, Home to Page Down), the common
-  shortcuts, the media keys, and F1 to F12. Every key has its word on it and each page fits the panel, so nothing
-  is off its edge. A modifier tapped once goes with the next key; tapped twice it's held on the Mac Pro until
-  tapped again, so the trackpad can Command-click.
+- A Mac's own keys. The Commands page lists what a Mac's menus and keyboard do, each with its shortcut beside it
+  as a menu writes them (Mission Control, Switch App, Spotlight, Force Quit, Copy and Paste, the media keys); a
+  tap carries one out and the field at its top finds one by name. Under the list are the keys an iPhone's
+  keyboard hasn't and F1 to F12, drawn as a keyboard's. The list is `remote-ios/Sources/MacCommands.swift`: a
+  command is added there and nowhere else.
+- The Mac page is the trackpad, with Escape, Control, Option, Command and Shift in its bottom edge (a flick down
+  puts them away). A modifier tapped once goes with the next key or click, so Command and then a tap is a
+  Command-click; tapped twice it's held on the Mac Pro until tapped again. The keyboard panel has the same row,
+  and Tab and the arrows under it. Settings chooses what else is on the Mac page (a strip of shortcut keys, the
+  keyboard's button), the tracking speed and the scrolling's direction, and whether the password is asked for
+  when the Mac Pro locks.
 - The helper. The pointer and keys are worked by a small app inside Woodruff Watch, Woodruff Watch Control
   (`control/`). It needs macOS's Accessibility permission, given once on the Mac Pro (System Preferences, Security
   & Privacy, Privacy, Accessibility); it asks by itself the first time, and the pointer goes on working through the

@@ -47,6 +47,14 @@ enum Way: String {
         case .down: return "No connection"
         }
     }
+
+    /// How the Mac Pro is reached just now, as its sheet and the Settings page say it: the [way], and how long a
+    /// ping takes there and back ([delay], in milliseconds, when it's known); or why it isn't reached.
+    static func line(configured: Bool, reached: Bool, online: Bool, way: Way, delay: Int?) -> String {
+        if !configured { return "This build has no remote key" }
+        if !online { return reached ? "Not answering" : "No connection to the Mac Studio" }
+        return [way.words, delay.map { "\($0) ms" }].compactMap { $0 }.joined(separator: " · ")
+    }
 }
 
 /// When a line that has gone quiet is taken for dead, and how soon a dead one is tried again.

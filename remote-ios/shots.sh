@@ -1,6 +1,7 @@
 #!/bin/sh
-# Pictures of the app from the simulator, for checking the look before a build goes to the iPhones: each tab, then
-# the keyboard panel (each page of its Mac keys, a modifier down for one key and one held, the keys put away).
+# Pictures of the app from the simulator, for checking the look before a build goes to the iPhones: each tab, the
+# Mac page as Settings can have it (with its strip, with the edge's keys flicked away, bare, with a modifier down
+# and one held), the Commands page further down and searched, then the keyboard panel.
 #   ./remote-ios/shots.sh <folder>
 # APP=<a built WoodruffRemote.app> takes them of a build that's there already (sim-build.sh's), not one made here.
 # DEVICE=<a model, as "iPhone 13 mini"> takes them on that model, made if there's none: the narrowest screen is
@@ -38,7 +39,8 @@ xcrun simctl boot "$DEV" 2>/dev/null || true
 xcrun simctl bootstatus "$DEV" -b >/dev/null
 xcrun simctl install "$DEV" "$APP"
 
-# A picture named $1, of the app opened with the rest (App.swift's -tab, Keyboard.swift's -keys, -armed and -held).
+# A picture named $1, of the app opened with the rest (App.swift's -tab, Prefs.swift's -show, CommandsView.swift's
+# -at and -find, Keyboard.swift's -keys, -armed and -held).
 # (Each is named as it's taken, so a run that stops says where.)
 shot() {
   name=$1
@@ -51,12 +53,18 @@ shot() {
 }
 # (A new simulator shows how to type by sliding the first time its keyboard comes up, over the keyboard, and only
 # that once: that time is spent here, on a picture that isn't kept.)
-shot first-keyboard -tab trackpad -keys keys
+shot first-keyboard -tab mac -keys up
 rm -f "$OUT/first-keyboard.png"
 if [ -z "$PANEL" ]; then
-  for t in watch remote trackpad search; do shot "$t" -tab "$t"; done
+  for t in mac watch commands settings search; do shot "$t" -tab "$t"; done
+  shot mac-strip -tab mac -show strip
+  shot mac-closed -tab mac -show closed
+  shot mac-bare -tab mac -show bare
+  shot mac-held -tab mac -armed command -held shift
+  shot commands-edit -tab commands -at Edit
+  shot commands-keys -tab commands -at Keys
+  shot commands-find -tab commands -find vol
 fi
-for p in keys shortcuts media function; do shot "panel-$p" -tab trackpad -keys "$p"; done
-shot panel-held -tab trackpad -keys keys -armed command -held shift
-shot panel-field -tab trackpad -keys field
+shot panel -tab mac -keys up
+shot panel-held -tab mac -keys up -armed command -held shift
 echo done > "$OUT/done"

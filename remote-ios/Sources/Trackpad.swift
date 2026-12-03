@@ -1,22 +1,37 @@
 import SwiftUI
 import UIKit
 
-/// The phone as the Mac Pro's trackpad: one finger moves the pointer, a tap clicks (two quick taps double click), a
-/// two-finger tap right-clicks, two fingers scroll, and a finger held still for a moment grabs (to drag) until it
-/// lifts. Each click, grab and let-go is felt; scrolling ticks. The keyboard comes up by itself when the Mac Pro has
-/// a text box open (KeyboardPanel); the keys under the pad do the rest.
+/// The Mac page: the phone as the Mac Pro's trackpad, and as little else as Settings leaves on it. One finger
+/// moves the pointer, a tap clicks (two quick taps double click), a two-finger tap right-clicks, two fingers scroll,
+/// and a finger held still for a moment grabs (to drag) until it lifts. Each click, grab and let-go is felt;
+/// scrolling ticks. Above the pad are whether the Mac Pro is there and the keyboard's button (the keyboard also
+/// comes up by itself when the Mac Pro has a text box open: KeyboardPanel), and a strip of shortcut keys when
+/// Settings puts one there. Escape and the modifier keys are in the pad's own bottom edge (EdgeKeys).
 struct TrackpadView: View {
     @EnvironmentObject var hub: Hub
     @EnvironmentObject var keyboard: KeyboardModel
+    @AppStorage(Prefs.strip) private var strip = false
+    @AppStorage(Prefs.modifierKeys) private var modifierKeys = true
+    @AppStorage(Prefs.keyboardButton) private var keyboardButton = true
+    @AppStorage(Prefs.edgeOpen) private var edgeOpen = true
+    @AppStorage(Prefs.speed) private var speed = Tracking.usual
+    @AppStorage(Prefs.natural) private var natural = true
 
     var body: some View {
-        VStack(spacing: 16) {
+        VStack(spacing: 14) {
             HStack {
                 StatusChip()
                 Spacer()
+                if keyboardButton {
+                    RoundKey(symbol: "keyboard", label: "Keyboard", size: 44,
+                             tint: hub.state.typing != nil ? Look.cyan.opacity(0.5) : nil) { keyboard.openByHand() }
+                }
             }
+            // (As tall with the button as without it, so the pad's top edge stays where it is.)
+            .frame(minHeight: 44)
+            if strip { StripKeys() }
             // A Magic Trackpad in space black: a matte face, a soft sheen at the top, a fine edge.
-            ZStack {
+            ZStack(alignment: .bottom) {
                 RoundedRectangle(cornerRadius: 26, style: .continuous)
                     .fill(LinearGradient(colors: [Color(white: 0.21), Color(white: 0.16), Color(white: 0.13)],
                                          startPoint: .top, endPoint: .bottom))
@@ -25,21 +40,11 @@ struct TrackpadView: View {
                 RoundedRectangle(cornerRadius: 26, style: .continuous)
                     .strokeBorder(LinearGradient(colors: [.white.opacity(0.22), .white.opacity(0.06), .black.opacity(0.4)],
                                                  startPoint: .top, endPoint: .bottom), lineWidth: 1)
-                TrackpadSurface(hub: hub) {}
+                TrackpadSurface(hub: hub, speed: speed, natural: natural) { keyboard.clicked() }
                     .clipShape(.rect(cornerRadius: 26, style: .continuous))
+                if modifierKeys { EdgeKeys(open: $edgeOpen) }
             }
             .shadow(color: .black.opacity(0.6), radius: 20, y: 10)
-            GlassEffectContainer(spacing: 14) {
-                HStack(spacing: 14) {
-                    RoundKey(symbol: "keyboard", label: "Keyboard", size: 56,
-                             tint: hub.state.typing != nil ? Look.cyan.opacity(0.5) : nil) { keyboard.openByHand() }
-                    RoundKey(symbol: "escape", label: "Esc", text: "esc", size: 56) { hub.pointer(["op": "key", "key": "escape"]) }
-                    RoundKey(symbol: "playpause.fill", label: "Play or Pause", size: 56) {
-                        if hub.state.playing { hub.send(["op": "toggle"]) } else { hub.pointer(["op": "key", "key": "space"]) }
-                    }
-                    RoundKey(symbol: "return", label: "Return", size: 56) { hub.pointer(["op": "key", "key": "return"]) }
-                }
-            }
         }
         .padding(.horizontal, 16)
         .padding(.top, 8)
@@ -48,16 +53,93 @@ struct TrackpadView: View {
     }
 }
 
+/// Escape and the modifier keys in the trackpad's bottom edge (ModifierRow), under a grabber. A flick up on the
+/// grabber, or a tap, brings them; a flick down puts them away and the whole pad is the trackpad's again. Command,
+/// then a click on the pad, is a Command-click.
+struct EdgeKeys: View {
+    @Binding var open: Bool
+
+    var body: some View {
+        VStack(spacing: 2) {
+            grabber
+            if open {
+                ModifierRow()
+                    .padding(6)
+                    .glassEffect(.regular, in: .rect(cornerRadius: 20))
+                    // (A finger between two keys is on the keys' bar, not on the trackpad under it.)
+                    .contentShape(Rectangle())
+                    .onTapGesture {}
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.bottom, 8)
+        .frame(maxWidth: .infinity)
+        .sensoryFeedback(.selection, trigger: open)
+    }
+
+    /// The small bar the keys are pulled up and pushed down by; wider than it looks, for a finger to find.
+    private var grabber: some View {
+        Capsule().fill(.white.opacity(0.3))
+            .frame(width: 40, height: 5)
+            .frame(width: 140, height: 26)
+            .contentShape(Rectangle())
+            .onTapGesture { set(!open) }
+            .gesture(DragGesture(minimumDistance: 6).onEnded { drag in
+                if drag.translation.height < -6 { set(true) } else if drag.translation.height > 6 { set(false) }
+            })
+            .accessibilityElement()
+            .accessibilityLabel(open ? "Hide the modifier keys" : "Show the modifier keys")
+            .accessibilityAddTraits(.isButton)
+    }
+
+    private func set(_ on: Bool) {
+        withAnimation(.snappy) { open = on }
+    }
+}
+
+/// The strip Settings can put above the trackpad: Escape, Mission Control, Launchpad and Spotlight
+/// (MacCommands.strip), and a key that plays and pauses.
+struct StripKeys: View {
+    @EnvironmentObject var keyboard: KeyboardModel
+
+    var body: some View {
+        HStack(spacing: KeyCap.gap) {
+            ForEach(MacCommands.strip) { key in
+                KeyCap(symbol: key.symbol, word: key.word, spoken: key.title) { keyboard.run(key) }
+            }
+            KeyCap(symbol: "playpause.fill", word: "play", spoken: "Play or pause") { keyboard.play() }
+        }
+        .frame(height: KeyCap.height)
+        // (A key's word is sized for its key: it doesn't grow past it with the phone's text size.)
+        .dynamicTypeSize(...DynamicTypeSize.xLarge)
+    }
+}
+
+/// The trackpad's face, which takes the fingers (TrackpadUIView): with the tracking speed and the scrolling's
+/// direction Settings has, and word of each click, for the modifier that was down for one.
 struct TrackpadSurface: UIViewRepresentable {
     let hub: Hub
-    var touched: () -> Void
-    func makeUIView(context: Context) -> TrackpadUIView { TrackpadUIView(hub: hub, touched: touched) }
-    func updateUIView(_ v: TrackpadUIView, context: Context) {}
+    var speed: Double
+    var natural: Bool
+    var clicked: () -> Void
+
+    func makeUIView(context: Context) -> TrackpadUIView { TrackpadUIView(hub: hub) }
+
+    func updateUIView(_ pad: TrackpadUIView, context: Context) {
+        pad.speed = speed
+        pad.natural = natural
+        pad.clicked = clicked
+    }
 }
 
 final class TrackpadUIView: UIView {
     private let hub: Hub
-    private let touched: () -> Void
+    /// The tracking speed (0 to 1) and whether the page scrolls with the fingers, as Settings has them.
+    var speed = Tracking.usual
+    var natural = true
+    /// A click was made, or what was dragged let go.
+    var clicked: () -> Void = {}
     private var fingers = 0
     private var mostFingers = 0
     private var began = Date()
@@ -79,9 +161,8 @@ final class TrackpadUIView: UIView {
     private let soft = UIImpactFeedbackGenerator(style: .soft)
     private let tick = UISelectionFeedbackGenerator()
 
-    init(hub: Hub, touched: @escaping () -> Void) {
+    init(hub: Hub) {
         self.hub = hub
-        self.touched = touched
         super.init(frame: .zero)
         isMultipleTouchEnabled = true
         backgroundColor = .clear
@@ -163,7 +244,6 @@ final class TrackpadUIView: UIView {
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
-        touched()
         stopGlide()
         touches.forEach(glow)
         let wasIdle = fingers == 0
@@ -201,15 +281,15 @@ final class TrackpadUIView: UIView {
             let now2 = Date()
             let t = max(0.004, now2.timeIntervalSince(lastMove))
             lastMove = now2
+            let sx = Tracking.scroll(Double(dx), natural: natural), sy = Tracking.scroll(Double(dy), natural: natural)
             // The speed, smoothed, for the glide when the fingers lift.
-            velocity = CGVector(dx: velocity.dx * 0.6 + (dx * 2 / CGFloat(t)) * 0.4, dy: velocity.dy * 0.6 + (dy * 2 / CGFloat(t)) * 0.4)
-            hub.scroll(Double(dx) * 2, Double(dy) * 2)
+            velocity = CGVector(dx: velocity.dx * 0.6 + CGFloat(sx / t) * 0.4, dy: velocity.dy * 0.6 + CGFloat(sy / t) * 0.4)
+            hub.scroll(sx, sy)
             scrolled += abs(dy) + abs(dx)
             if scrolled > 44 { scrolled = 0; tick.selectionChanged() }
         } else {
-            // Faster strokes go further, as on a Mac's trackpad.
-            let speed = min(hypot(dx, dy), 40)
-            let gain = 1.6 + speed * 0.09
+            // Faster strokes go further, as on a Mac's trackpad; how far is Settings' tracking speed.
+            let gain = CGFloat(Tracking.gain(stroke: Double(hypot(dx, dy)), setting: speed))
             hub.move(Double(dx * gain), Double(dy * gain))
         }
     }
@@ -226,6 +306,7 @@ final class TrackpadUIView: UIView {
             dragging = false
             soft.impactOccurred()
             hub.pointer(["op": "release"])
+            clicked()
         }
         // A flick: it keeps scrolling and slows, unless the fingers had stopped before lifting.
         if lift.flick {
@@ -249,12 +330,13 @@ final class TrackpadUIView: UIView {
             click.impactOccurred(intensity: double ? 1 : 0.85)
             hub.pointer(["op": "click", "count": double ? 2 : 1])
         }
+        clicked()
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
         dropGlows(touches)
         fingers = 0
         holdTimer?.invalidate()
-        if dragging { dragging = false; hub.pointer(["op": "release"]) }
+        if dragging { dragging = false; hub.pointer(["op": "release"]); clicked() }
     }
 }

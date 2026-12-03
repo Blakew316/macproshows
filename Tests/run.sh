@@ -15,6 +15,7 @@ if command -v xcrun >/dev/null 2>&1; then SWIFTC="xcrun swiftc"; else SWIFTC=swi
 PURE="Sources/Keys.swift Sources/Commands.swift Sources/Lan.swift Sources/HelperLine.swift"
 PURE="$PURE remote-ios/Sources/Models.swift remote-ios/Sources/MacKeys.swift remote-ios/Sources/Route.swift"
 PURE="$PURE remote-ios/Sources/PasswordOffer.swift remote-ios/Sources/Holding.swift"
+PURE="$PURE remote-ios/Sources/MacCommands.swift remote-ios/Sources/Prefs.swift"
 $SWIFTC -swift-version 5 -O -o "$OUT/tests" Shared/*.swift $PURE Tests/*.swift
 # The helper itself with a stand-in for the Mac (control/tests/serve.c), for the tests of the app and it together.
 if command -v "${CC:-cc}" >/dev/null 2>&1; then
