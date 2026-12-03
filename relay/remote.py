@@ -6,17 +6,26 @@ port on 127.0.0.1); every request carries the remote key (header X-Remote-Key), 
 ~/Developer/macproshows-keys.txt ("remote.key=..."). Nothing else is reachable through it: the converter and the app's
 updates (relay.py) stay on the home network.
 
-The Mac Pro:  GET  /mac/wait     waits (25 s at most) for what the phone asked, a JSON list of commands
-              POST /mac/state    what it's playing, where, the volume
+The Mac Pro:  GET  /mac/stream   what the phone asked, as it's asked: one JSON command a line on one open answer
+              GET  /mac/wait     the older way: waits (25 s at most) for what the phone asked, a JSON list of commands
+              POST /mac/state    what it's playing, where, the volume, whether it's locked; a current app sends it
+                                 every few seconds, which is how this knows the Mac Pro is still there
+              POST /mac/pong     a phone's ping, handed back (the phone times the round trip)
               POST /mac/library  its movies and shows, for the phone to browse
               POST /mac/reply    the answer to a question the phone asked (/phone/ask)
               GET  /app/version, /app/download   its own updates (as relay.py serves them at home)
-The phone:    GET  /phone/state  the Mac Pro's state, and whether it's there
+The phone:    GET  /phone/ws     a WebSocket: its commands in, the Mac Pro's state out as it changes
+              GET  /phone/state  the Mac Pro's state, and whether it's there (for when the WebSocket is down)
               GET  /phone/library
               POST /phone/cmd    a command, or {"batch": [...]} several (the trackpad sends its moves this way)
               POST /phone/ask    a question for the Mac Pro (its episodes of a show): waits 15 s at most for the reply
+              POST /phone/wake   wakes a sleeping Mac Pro over the home network (wol.py)
 
-Runs under Apple's /usr/bin/python3 (3.9), standard library only, as a LaunchAgent (relay/install.sh).
+On the home network the phone talks to the Mac Pro directly (Sources/Direct.swift) and this is only the way in from
+elsewhere, and the one that can wake it.
+
+Runs under Apple's /usr/bin/python3 (3.9), standard library only, as a LaunchAgent (relay/install.sh). Its tests:
+python3 -m unittest discover -s relay/tests
 """
 import base64
 import hashlib
@@ -30,6 +39,8 @@ import time
 import uuid
 from urllib.parse import urlparse, quote
 
+import wol
+
 PORT = 8792
 KEYS = os.path.expanduser("~/Developer/macproshows-keys.txt")
 LOG = os.path.expanduser("~/Library/Logs/macproshows-remote.log")
@@ -37,7 +48,19 @@ LOG = os.path.expanduser("~/Library/Logs/macproshows-remote.log")
 # behind the key, so the Mac Pro updates from anywhere.
 RELEASE = os.path.expanduser("~/Library/Application Support/macproshows-release")
 WAIT = 25
-ONLINE = 40  # the Mac Pro counts as there when it asked within this many seconds
+
+# Whether the Mac Pro is there is judged only by what comes from it (its state, a stream opened, a reply): never by
+# what's written to it, which a connection to a Mac that has dropped off the network takes without complaint for a
+# long while. A current app (its state says "proto": 2) sends its state every few seconds; the one before it sent it
+# only every fifteen, so it's given longer.
+ONLINE = 10
+ONLINE_OLD = 40
+# How often each open line says it's alive when there's nothing else to say, in seconds. Both ends are told the
+# figure (the stream's X-Beat header, "beat" in what the phone is sent), so each knows how long a silence means the
+# line is dead and it should connect again.
+BEAT = 1
+PHONE_BEAT = 1
+WOL_PORT = 9
 
 # The iPhone app, to install from anywhere (remote-ios/build.sh makes it): a page with one button, at
 # /install/<install.key>/ (its own key from the keys file, so the link never carries the remote's key).
@@ -46,22 +69,31 @@ IPA_BUILD = os.path.join(os.path.dirname(IPA), "BUILD")
 
 # The Mac Pro's library, kept on disk so a restart of this doesn't empty the phone's Watch page.
 SAVED = os.path.expanduser("~/Library/Application Support/macproshows-remote/library.json")
+# The Mac Pro's network cards, as it last told them, kept on disk for the same reason: it has to be woken while
+# it's asleep and saying nothing.
+SAVED_MAC = os.path.expanduser("~/Library/Application Support/macproshows-remote/mac.json")
 
 cond = threading.Condition()
 queue = []          # (when, command) waiting for the Mac Pro
 replies = {}        # reply id -> answer
-state = {"value": {}, "library": {"movies": [], "shows": []}, "seen": 0.0, "asked": 0.0, "version": 0, "stream": 0}
+pongs = {}          # a connected phone's id -> the pings the Mac Pro has handed back for it
+# "seen" is when something last came from the Mac Pro; "lan" its network cards (wol.clean), for waking it.
+state = {"value": {}, "library": {"movies": [], "shows": []}, "seen": 0.0, "asked": 0.0, "version": 0, "stream": 0,
+         "lan": []}
 
-# The pointer and keys go stale fast: a move or a click held up (the Mac Pro away, then back) is dropped, never
-# done late. Anything else waits longer.
-POINTER = {"move", "scroll", "click", "press", "release", "key", "type"}
+# What may still be done a little late (the Mac Pro away for a moment, then back): what the phone asked to play, a
+# seek, the volume. Everything else is of the moment (the pointer, a key, the password to unlock with) and is never
+# done late: it's dropped once it's 2.5 seconds old, and not kept at all while the Mac Pro isn't there.
+LATER = {"toggle", "seek", "seekTo", "close", "fullscreen", "play", "open", "playFile", "volume", "setVolume", "mute",
+         "sendLibrary", "setText", "episodes"}
 
 
 def push(cmds):
     """Commands for the Mac Pro (with `cond` held)."""
     now = time.time()
+    here = online()
     for c in cmds:
-        if isinstance(c, dict):
+        if isinstance(c, dict) and (here or c.get("op") in LATER):
             queue.append((now, c))
     del queue[:-500]
     cond.notify_all()
@@ -70,13 +102,30 @@ def push(cmds):
 def take():
     """What's waiting and still fresh (with `cond` held)."""
     now = time.time()
-    got = [c for t, c in queue if now - t < (2.5 if c.get("op") in POINTER else 20)]
+    got = [c for t, c in queue if now - t < (20 if c.get("op") in LATER else 2.5)]
     del queue[:]
     return got
 
 
+def window():
+    """How long a Mac Pro that says nothing still counts as there, in seconds (see ONLINE)."""
+    value = state["value"]
+    proto = value.get("proto") if isinstance(value, dict) else None
+    return ONLINE if isinstance(proto, (int, float)) and proto >= 2 else ONLINE_OLD
+
+
 def online():
-    return time.time() - state["seen"] < ONLINE
+    """Whether the Mac Pro is there: something came from it within its window."""
+    return time.time() - state["seen"] < window()
+
+
+def heard():
+    """Something just came from the Mac Pro, so it's there (with `cond` held). The phones are told at once when
+    that's news."""
+    was = online()
+    state["seen"] = time.time()
+    if not was:
+        changed()
 
 
 def changed():
@@ -91,6 +140,25 @@ def load_library():
             state["library"] = json.load(f)
     except (OSError, ValueError):
         pass
+
+
+def load_mac():
+    """The Mac Pro's network cards as they were last kept (nothing, when none were)."""
+    try:
+        with open(SAVED_MAC) as f:
+            state["lan"] = wol.clean(json.load(f))
+    except (OSError, ValueError):
+        pass
+
+
+def save_mac(cards):
+    try:
+        os.makedirs(os.path.dirname(SAVED_MAC), exist_ok=True)
+        with open(SAVED_MAC + ".new", "w") as f:
+            json.dump(cards, f)
+        os.replace(SAVED_MAC + ".new", SAVED_MAC)
+    except OSError as e:
+        log("couldn't keep the Mac Pro's network cards: %s" % e)
 
 
 def save_library(lib):
@@ -109,10 +177,12 @@ def log(words):
 
 
 def keyfile(name):
+    """The value of the line "name=..." in the keys file; "" when it isn't there."""
     try:
-        for line in open(KEYS):
-            if line.startswith(name + "="):
-                return line.split("=", 1)[1].strip()
+        with open(KEYS) as f:
+            for line in f:
+                if line.startswith(name + "="):
+                    return line.split("=", 1)[1].strip()
     except OSError:
         pass
     return ""
@@ -143,6 +213,8 @@ MANIFEST = """<?xml version="1.0" encoding="UTF-8"?>
 
 class Handler(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+    # Each command and each state goes out the moment it's written, never held back to be sent with the next.
+    disable_nagle_algorithm = True
 
     def log_message(self, *a):
         pass
@@ -185,7 +257,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.raw(404, b"Not here.", "text/plain")
         base = keyfile("remote.url").rstrip("/") + "/install/" + token
         try:
-            build = open(IPA_BUILD).read().strip()
+            with open(IPA_BUILD) as f:
+                build = f.read().strip()
         except OSError:
             build = "?"
         name = parts[2] if len(parts) > 2 else ""
@@ -208,38 +281,49 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def mac_stream(self):
         """The Mac Pro's commands as they come, one JSON line each, on one open answer (no asking again between
-        them, as /mac/wait needs). A line "{}" every ten seconds says the line's alive. A newer stream ends this one."""
+        them, as /mac/wait needs). A line "{}" every BEAT seconds says the line's alive; the X-Beat header says how
+        often, so the Mac Pro knows what silence means. A newer stream ends this one. So does the Mac Pro going
+        quiet (nothing from it for its window): the line is taken for dead and nothing more is taken off the
+        queue for it, so what's waiting is there for the stream the Mac Pro opens next."""
         with cond:
             state["stream"] += 1
             me = state["stream"]
-            state["seen"] = time.time()
+            heard()
+            cond.notify_all()
         self.send_response(200)
         self.send_header("Content-Type", "application/x-ndjson")
         # (No sniffing: URLSession holds back the first bytes of an answer it means to sniff.)
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Transfer-Encoding", "chunked")
         self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Beat", str(BEAT))
         self.end_headers()
         try:
             while True:
+                due = time.time() + BEAT
                 with cond:
-                    if state["stream"] != me:
-                        break
-                    if not queue:
-                        cond.wait(10)
-                    if state["stream"] != me:
+                    while state["stream"] == me and online() and not queue:
+                        left = due - time.time()
+                        if left <= 0:
+                            break
+                        cond.wait(left)
+                    if state["stream"] != me or not online():
                         break
                     got = take()
-                    state["seen"] = time.time()
                 data = ("".join(json.dumps(c) + "\n" for c in got) if got else "{}\n").encode()
                 self.wfile.write(b"%x\r\n%s\r\n" % (len(data), data))
                 self.wfile.flush()
+            self.wfile.write(b"0\r\n\r\n")
         except (OSError, ValueError):
             pass
         self.close_connection = True
 
     def phone_ws(self):
-        """The phone's WebSocket: its commands in, the Mac Pro's state out as it changes (and every five seconds)."""
+        """The phone's WebSocket: its commands in; out, the Mac Pro's state when it changes and when the Mac Pro
+        comes or goes ({"online": ..., "state": ..., "beat": ...}), never for each command: the trackpad sends sixty
+        a second. When there's nothing to say for PHONE_BEAT seconds, a short {"online": ..., "beat": ...} says the
+        line's alive ("beat" is how often, so the phone knows what silence means). A ping ({"op": "ping", "t": ...})
+        goes to the Mac Pro marked with this phone's id and comes back to this phone alone as {"pong": t}."""
         key = self.headers.get("Sec-WebSocket-Key", "")
         if self.headers.get("Upgrade", "").lower() != "websocket" or not key:
             return self.answer(400, {"error": "websocket only"})
@@ -254,6 +338,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         sock = self.connection
         out = threading.Lock()
         done = threading.Event()
+        me = uuid.uuid4().hex
+        with cond:
+            pongs[me] = []
 
         def send(text, op=1):
             data = text.encode() if isinstance(text, str) else text
@@ -264,20 +351,38 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 sock.sendall(head + data)
 
         def states():
-            seen = -1
+            sent, told, due = -1, None, 0.0   # the version last sent, what it said of the Mac Pro, the next beat
             try:
                 while not done.is_set():
                     with cond:
-                        if state["version"] == seen:
-                            cond.wait(5)
-                        seen = state["version"]
-                        msg = json.dumps({"online": online(), "state": state["value"]})
-                    send(msg)
+                        while True:
+                            now = time.time()
+                            here = online()
+                            news = state["version"] != sent or here != told
+                            if news or now >= due or pongs[me] or done.is_set():
+                                break
+                            # Until the beat, or the moment a silent Mac Pro stops counting as there.
+                            wait = due - now
+                            if here:
+                                wait = min(wait, state["seen"] + window() - now)
+                            cond.wait(max(wait, 0.01))
+                        msgs = [json.dumps({"pong": t}) for t in pongs[me]]
+                        del pongs[me][:]
+                        if news:
+                            sent, told = state["version"], here
+                            msgs.append(json.dumps({"online": here, "state": state["value"], "beat": PHONE_BEAT}))
+                        elif now >= due:
+                            msgs.append(json.dumps({"online": here, "beat": PHONE_BEAT}))
+                        if msgs:
+                            due = now + PHONE_BEAT
+                    for msg in msgs:
+                        send(msg)
             except OSError:
                 pass
             done.set()
 
-        threading.Thread(target=states, daemon=True).start()
+        t = threading.Thread(target=states, daemon=True)
+        t.start()
         try:
             while not done.is_set():
                 b1, b2 = self.rfile.read(1), self.rfile.read(1)
@@ -304,13 +409,22 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     b = json.loads(payload.decode())
                 except ValueError:
                     continue
+                if not isinstance(b, dict):
+                    continue
+                cmds = b["batch"] if isinstance(b.get("batch"), list) else [b]
+                for c in cmds:
+                    if isinstance(c, dict) and c.get("op") == "ping":
+                        c["ws"] = me
                 with cond:
-                    push(b["batch"] if isinstance(b.get("batch"), list) else [b])
+                    push(cmds)
         except (OSError, ValueError):
             pass
         done.set()
         with cond:
             cond.notify_all()
+        t.join(5)
+        with cond:
+            pongs.pop(me, None)
 
     def do_GET(self):
         if self.path.startswith("/install/"):
@@ -319,12 +433,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.answer(403, {"error": "no"})
         path = urlparse(self.path).path
         if path == "/mac/wait":
+            deadline = time.time() + WAIT
             with cond:
-                state["seen"] = time.time()
-                if not queue:
-                    cond.wait(WAIT)
-                got = take()
-                state["seen"] = time.time()
+                heard()
+                while not queue and time.time() < deadline:
+                    cond.wait(deadline - time.time())
+                got = take() if online() else []
             return self.answer(200, got)
         if path == "/mac/stream":
             return self.mac_stream()
@@ -349,7 +463,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             # The newest iPhone app, and the address that installs it (for the app's own Update button).
             token = keyfile("install.key")
             try:
-                build = int(open(IPA_BUILD).read().strip())
+                with open(IPA_BUILD) as f:
+                    build = int(f.read().strip())
             except (OSError, ValueError):
                 build = 0
             manifest = keyfile("remote.url").rstrip("/") + "/install/" + token + "/manifest.plist"
@@ -357,8 +472,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                                      "install": "itms-services://?action=download-manifest&url=" + quote(manifest, safe="")})
         if path == "/phone/state":
             with cond:
-                online = time.time() - state["seen"] < ONLINE
-                return self.answer(200, {"online": online, "state": state["value"]})
+                return self.answer(200, {"online": online(), "state": state["value"]})
         if path == "/phone/library":
             with cond:
                 lib = state["library"]
@@ -374,21 +488,41 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.answer(403, {"error": "no"})
         path = urlparse(self.path).path
         b = self.body()
+        if not isinstance(b, dict):
+            b = {}
         if path == "/mac/state":
+            cards = wol.clean(b.get("lan"))
             with cond:
-                state["value"] = b
-                state["seen"] = time.time()
-                changed()
+                # The same state again is the Mac Pro saying it's still there: nothing for the phones in that.
+                if b != state["value"]:
+                    state["value"] = b
+                    changed()
+                heard()
+                keep = bool(cards) and cards != state["lan"]
+                if keep:
+                    state["lan"] = cards
+            if keep:
+                save_mac(cards)
+            return self.answer(200, {"ok": True})
+        if path == "/mac/pong":
+            with cond:
+                heard()
+                asked = pongs.get(b.get("ws")) if isinstance(b.get("ws"), str) else None
+                if asked is not None:
+                    asked.append(b.get("t"))
+                    cond.notify_all()
             return self.answer(200, {"ok": True})
         if path == "/mac/library":
             with cond:
                 state["library"] = b
+                heard()
                 changed()
             save_library(b)
             log("library: %d movies, %d shows" % (len(b.get("movies", [])), len(b.get("shows", []))))
             return self.answer(200, {"ok": True})
         if path == "/mac/reply":
             with cond:
+                heard()
                 replies[b.get("reply", "")] = b.get("data")
                 cond.notify_all()
             return self.answer(200, {"ok": True})
@@ -409,6 +543,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if data is None:
                 return self.answer(504, {"error": "The Mac Pro didn't answer."})
             return self.answer(200, data)
+        if path == "/phone/wake":
+            with cond:
+                cards = list(state["lan"])
+            sent = wol.wake(cards, WOL_PORT)
+            log("wake: %d sent for %d network cards" % (sent, len(cards)))
+            return self.answer(200, {"sent": sent})
         self.answer(404, {})
 
 
@@ -417,7 +557,12 @@ class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
     allow_reuse_address = True
 
 
-if __name__ == "__main__":
+def main():
     load_library()
+    load_mac()
     log("listening on 127.0.0.1:%d" % PORT)
     Server(("127.0.0.1", PORT), Handler).serve_forever()
+
+
+if __name__ == "__main__":
+    main()
