@@ -28,8 +28,8 @@ final class KeyboardModel: ObservableObject {
     /// The box it was put away for (Done), so it doesn't come straight back for the same one.
     private var putAwayFor: String?
     private var sent = ""
-    /// The panel has already asked for the password, this time the Mac Pro locked.
-    private var offered = false
+    /// When the panel asks for the password by itself.
+    private var offer = PasswordOffer()
     private var unlockTry = 0
 
     private func show(_ on: Bool) {
@@ -148,18 +148,20 @@ final class KeyboardModel: ObservableObject {
 
     // MARK: The Mac Pro's password
 
-    /// The Mac Pro's screen locked ([locked]) or unlocked. Locked, the panel asks for its password: once for each
-    /// time it locks (Done puts it away until the next).
-    func locked(_ locked: Bool) {
-        if locked {
-            guard !offered else { return }
-            offered = true
-            openUnlock()
-        } else {
-            offered = false
-            unlockTry += 1
-            if showing && mode == .unlock { show(false) }
-        }
+    /// The Mac Pro as it stands: there or not ([online]), its screen [locked] or not. There and locked, the panel
+    /// asks for its password when PasswordOffer says it's the moment (once for each time it locks; Done puts it
+    /// away until the next). There and unlocked, the panel for it goes.
+    func lock(online: Bool, locked: Bool) {
+        if offer.ask(there: online, locked: locked, at: Date().timeIntervalSinceReferenceDate) { openUnlock() }
+        guard online, !locked else { return }
+        unlockTry += 1
+        if showing && mode == .unlock { show(false) }
+    }
+
+    /// This phone is about to lock the Mac Pro, put its display out or put it to sleep: the lock that follows
+    /// isn't one to ask the password for.
+    func puttingAway() {
+        offer.phoneLocked(at: Date().timeIntervalSinceReferenceDate)
     }
 
     func openUnlock() {

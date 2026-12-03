@@ -19,9 +19,10 @@ struct WoodruffRemoteApp: App {
                 }
                 .onAppear { keyboard.hub = hub; hub.start() }
                 .onChange(of: hub.state.typing) { _, box in keyboard.update(box) }
-                // (The lock alone, not whether the Mac Pro is reached just now: a line that comes and goes mustn't
-                // bring the password panel back each time.)
-                .onChange(of: hub.state.locked == true) { _, locked in keyboard.locked(locked) }
+                // Whether the Mac Pro is there, and whether it's locked: the keyboard panel asks for its password
+                // when it's both (PasswordOffer.swift says when, so a line that comes and goes doesn't ask twice).
+                .onChange(of: hub.online) { _, _ in keyboard.lock(online: hub.online, locked: hub.state.locked == true) }
+                .onChange(of: hub.state.locked == true) { _, _ in keyboard.lock(online: hub.online, locked: hub.state.locked == true) }
         }
     }
 }

@@ -27,7 +27,7 @@ struct MacProSheet: View {
         .presentationDragIndicator(.visible)
         .presentationDetents([.medium, .large])
         .confirmationDialog("Put the Mac Pro to sleep?", isPresented: $asking, titleVisibility: .visible) {
-            Button("Sleep", role: .destructive) { hub.send(["op": "sleep"]) }
+            Button("Sleep", role: .destructive) { keyboard.puttingAway(); hub.send(["op": "sleep"]) }
         } message: {
             Text(hub.state.womp == true ? "Wake it from here when it's wanted again."
                                         : "It isn't set to wake for network access, so it can't be woken from here.")
@@ -71,9 +71,9 @@ struct MacProSheet: View {
             if hub.state.asleep == true {
                 wide("Wake Display", "sun.max.fill", main: !locked) { hub.send(["op": "wake"]) }
             } else {
-                wide("Turn Display Off", "moon.fill", main: false) { hub.send(["op": "displaySleep"]) }
+                wide("Turn Display Off", "moon.fill", main: false) { keyboard.puttingAway(); hub.send(["op": "displaySleep"]) }
             }
-            if !locked { wide("Lock Screen", "lock.fill", main: false) { hub.send(["op": "lock"]) } }
+            if !locked { wide("Lock Screen", "lock.fill", main: false) { keyboard.puttingAway(); hub.send(["op": "lock"]) } }
             wide("Sleep", "powersleep", main: false) { asking = true }
         }
         .padding(.vertical, 6)

@@ -1,9 +1,10 @@
 import Foundation
 
-// The iPhone app's side of things, where it needs no iPhone to check (remote-ios/Sources/Models.swift, MacKeys.swift
-// and Route.swift): what it reads of the Mac Pro's state, its modifier keys, the keys on its Mac rows, and how it
-// judges its lines. The keys and commands it sends are put through the Mac Pro's own reading of them
-// (Sources/Commands.swift), so the two apps can't come to mean different things by a name.
+// The iPhone app's side of things, where it needs no iPhone to check (remote-ios/Sources/Models.swift, MacKeys.swift,
+// Route.swift and PasswordOffer.swift): what it reads of the Mac Pro's state, its modifier keys, the keys on its Mac
+// rows, how it judges its lines, and when it asks for the Mac Pro's password. The keys and commands it sends are put
+// through the Mac Pro's own reading of them (Sources/Commands.swift), so the two apps can't come to mean different
+// things by a name.
 
 func phoneTests() {
     test("Phone: it reads the state the Mac Pro sends") {
@@ -178,6 +179,49 @@ func phoneTests() {
             equal(shortcut.marks, marks, shortcut.title)
             equal(Commands.lines(shortcut.command), lines, shortcut.title)
         }
+    }
+
+    test("The password: asked for once when the Mac Pro is there and locked, and again the next time it locks") {
+        var offer = PasswordOffer()
+        check(offer.ask(there: true, locked: true, at: 100), "there and locked: asked")
+        check(!offer.ask(there: true, locked: true, at: 101), "still locked: not asked twice")
+        check(!offer.ask(there: true, locked: false, at: 110), "unlocked: nothing to ask")
+        check(offer.ask(there: true, locked: true, at: 500), "locked again: asked again")
+    }
+
+    test("The password: never asked of a Mac Pro that isn't there, whatever was last heard of it") {
+        var offer = PasswordOffer()
+        check(!offer.ask(there: false, locked: true, at: 100), "away, last heard of locked: not asked")
+        check(!offer.ask(there: false, locked: true, at: 400), "still away: not asked")
+        check(offer.ask(there: true, locked: true, at: 401), "it's back, and locked: asked now")
+    }
+
+    test("The password: a line that comes straight back doesn't ask again; a Mac Pro back after a sleep does") {
+        var offer = PasswordOffer()
+        check(offer.ask(there: true, locked: true, at: 100), "asked")
+        check(!offer.ask(there: false, locked: true, at: 110), "the line went")
+        check(!offer.ask(there: true, locked: true, at: 113), "back three seconds later: the same occasion")
+        check(!offer.ask(there: false, locked: true, at: 200), "gone again")
+        check(!offer.ask(there: false, locked: true, at: 220), "(heard twice that it's gone: counted from the first)")
+        check(offer.ask(there: true, locked: true, at: 200 + PasswordOffer.gone), "back after long enough to have slept: asked")
+    }
+
+    test("The password: not asked when this phone locked the Mac Pro a moment ago") {
+        var offer = PasswordOffer()
+        check(!offer.ask(there: true, locked: false, at: 90), "unlocked")
+        offer.phoneLocked(at: 100)
+        check(!offer.ask(there: true, locked: true, at: 102), "the lock the phone asked for: not asked")
+        check(!offer.ask(there: true, locked: true, at: 300), "nor later, while it stays locked")
+        check(!offer.ask(there: true, locked: false, at: 400), "unlocked")
+        check(offer.ask(there: true, locked: true, at: 400 + PasswordOffer.own), "a lock long after: asked")
+    }
+
+    test("The password: a Mac Pro the phone put to sleep is asked about when it's back and locked") {
+        var offer = PasswordOffer()
+        offer.phoneLocked(at: 100)
+        check(!offer.ask(there: true, locked: true, at: 101), "locked by the phone: not asked")
+        check(!offer.ask(there: false, locked: true, at: 105), "asleep")
+        check(offer.ask(there: true, locked: true, at: 105 + PasswordOffer.gone), "woken later, still locked: asked")
     }
 
     test("Typing by hand: what was added is typed, what was taken off the end deleted") {
