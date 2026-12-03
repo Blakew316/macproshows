@@ -255,6 +255,21 @@ func phoneTests() {
         equal(mods.kept, ["shift"], "one that stays is kept through it")
     }
 
+    test("Modifiers: the chip calls a key held only when it stays down") {
+        var mods = Modifiers()
+        check(mods.said == nil, "none down, nothing said")
+        mods.tap(.command, at: 1)
+        equal(mods.said?.shown ?? "", "⌘ down", "down for the next key or click: that isn't held")
+        equal(mods.said?.spoken ?? "", "Command down on the Mac Pro")
+        mods.tap(.shift, at: 2)
+        mods.tap(.shift, at: 2.2)
+        equal(mods.said?.shown ?? "", "⌘⇧ down", "one of the two goes with the next key")
+        equal(mods.said?.spoken ?? "", "Command, Shift down on the Mac Pro")
+        _ = mods.strike()
+        equal(mods.said?.shown ?? "", "⇧ held", "what's left stays until it's tapped again")
+        equal(mods.said?.spoken ?? "", "Shift held on the Mac Pro")
+    }
+
     test("Mac keys: every key the phone has is one the Mac Pro knows") {
         equal(Set(MacKeys.all.map { $0.name }).count, MacKeys.all.count, "no key twice")
         for key in MacKeys.all {

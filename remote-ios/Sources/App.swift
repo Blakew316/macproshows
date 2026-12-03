@@ -66,7 +66,8 @@ struct RootView: View {
 }
 
 /// Whether the Mac Pro is there: a small glass chip, which opens the Mac Pro's sheet. Beside it, the modifier keys
-/// that are down on the Mac Pro (a tap lets them go), and Update when there's a newer build of this app.
+/// that are down on the Mac Pro, for one key or click or until they're tapped again (the next command on any page
+/// goes with them; a tap lets them go; MacKeys.swift words it), and Update when there's a newer build of this app.
 struct StatusChip: View {
     @EnvironmentObject var hub: Hub
     @EnvironmentObject var keyboard: KeyboardModel
@@ -77,15 +78,15 @@ struct StatusChip: View {
         HStack(spacing: 8) {
             Button { showing = true } label: { chip }
                 .buttonStyle(PressScale())
-            if !held.isEmpty {
+            if let down = keyboard.modifiers.said {
                 Button { keyboard.letGo() } label: {
-                    Text(held.map { $0.mark }.joined() + " held").font(.footnote.weight(.bold))
+                    Text(down.shown).font(.footnote.weight(.bold))
                         .padding(.horizontal, 12).padding(.vertical, 7)
                         .foregroundStyle(.black)
                         .background(Capsule().fill(Look.cyan))
                 }
                 .buttonStyle(PressScale())
-                .accessibilityLabel(held.map { $0.spoken }.joined(separator: ", ") + " held on the Mac Pro")
+                .accessibilityLabel(down.spoken)
                 .accessibilityHint("Lets go")
                 .transition(.scale.combined(with: .opacity))
             }
@@ -101,7 +102,7 @@ struct StatusChip: View {
             }
         }
         .animation(.spring(response: 0.35), value: hub.update)
-        .animation(.spring(response: 0.35), value: held)
+        .animation(.spring(response: 0.35), value: keyboard.modifiers.said?.shown)
         .sheet(isPresented: $showing) {
             MacProSheet(reach: hub.reach).environmentObject(hub).environmentObject(keyboard)
         }
@@ -119,12 +120,6 @@ struct StatusChip: View {
 
     private var standing: Standing {
         return Standing.of(configured: hub.configured, settled: hub.settled, reached: hub.reached, online: hub.online, locked: hub.state.locked == true)
-    }
-
-    /// The modifier keys that are down on the Mac Pro, for one key or click or until they're tapped again: the
-    /// next command on any page goes with them.
-    private var held: [Modifier] {
-        return Modifier.allCases.filter { keyboard.modifiers.hold($0) != .off }
     }
 }
 

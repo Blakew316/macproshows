@@ -77,6 +77,17 @@ struct Modifiers: Equatable {
         return !names.isEmpty
     }
 
+    /// What the chip beside the status says of the keys that are down, as it's shown and as it's read out. "held"
+    /// when every one of them stays down until it's tapped again; "down" when any is there for the next key or
+    /// click only: that one won't stay, and "held" would say it does. nil when none is down.
+    var said: (shown: String, spoken: String)? {
+        let down = Modifier.allCases.filter { hold($0) != .off }
+        guard !down.isEmpty else { return nil }
+        let word = down.allSatisfy { hold($0) == .held } ? "held" : "down"
+        return (shown: down.map { $0.mark }.joined() + " " + word,
+                spoken: down.map { $0.spoken }.joined(separator: ", ") + " " + word + " on the Mac Pro")
+    }
+
     /// A key was struck, or the trackpad clicked: the modifiers it goes with. Those down for one key only are
     /// let go.
     mutating func strike() -> [String] {
