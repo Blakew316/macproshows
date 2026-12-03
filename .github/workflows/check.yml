@@ -1,0 +1,51 @@
+# Checks each change before it reaches the Macs: the tests, and that the Mac Pro's app and the iPhone app still
+# build. Neither app can be built anywhere but on a Mac, and the Mac Studio only builds what's already on main,
+# so without this a mistake in either is first seen when the Mac Studio's build fails.
+# Nothing here is signed, installed or published, and no key is used: the apps are built without theirs.
+name: Check
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  tests:
+    name: Tests that need no Mac
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: The meeting point
+        run: python3 -m unittest discover -s relay/tests
+      - name: The helper's commands
+        run: control/tests/run.sh
+      - name: The helper's commands, watched for memory mistakes
+        run: SANITIZE=address,undefined control/tests/run.sh
+      - name: The phone's line to the Mac Pro, and the Mac Pro's keys and commands
+        run: |
+          if command -v swiftc >/dev/null 2>&1; then Tests/run.sh
+          else echo "No Swift on this machine: the Mac job below runs these."; fi
+  mac:
+    name: The Mac Pro's app and the iPhone app build
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v5
+      - name: The meeting point, with the Python a Mac comes with (the Mac Studio runs it with that)
+        run: /usr/bin/python3 --version && /usr/bin/python3 -m unittest discover -s relay/tests
+      - name: The helper's commands
+        run: control/tests/run.sh
+      - name: The phone's line to the Mac Pro, and the Mac Pro's keys and commands
+        run: Tests/run.sh
+      - name: Woodruff Watch, for the Mac Pro (Intel, macOS 10.13)
+        run: ./build.sh
+      - name: Woodruff Remote, for the iPhone (for the simulator, unsigned)
+        run: |
+          command -v xcodegen >/dev/null 2>&1 || brew install xcodegen
+          cd remote-ios
+          xcrun swift make-icon.swift ../Resources/AppIcon.iconset/icon_512x512@2x.png Assets.xcassets/AppIcon.appiconset/icon.png
+          xcodegen generate --quiet
+          xcodebuild -project WoodruffRemote.xcodeproj -scheme WoodruffRemote -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath build/dd CODE_SIGNING_ALLOWED=NO build -quiet
