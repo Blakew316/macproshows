@@ -15,7 +15,7 @@ PURE="Sources/Keys.swift Sources/Commands.swift Sources/Lan.swift Sources/Helper
 $SWIFTC -swift-version 5 -O -o "$OUT/tests" Shared/*.swift $PURE Tests/*.swift
 # The helper itself with a stand-in for the Mac (control/tests/serve.c), for the tests of the app and it together.
 if command -v "${CC:-cc}" >/dev/null 2>&1; then
-  ${CC:-cc} -std=c11 -D_DEFAULT_SOURCE -O1 -pthread -o "$OUT/helper" control/control.c control/tests/stub.c control/tests/serve.c -lm
+  ${CC:-cc} -std=c11 -D_DEFAULT_SOURCE -fno-common -O1 -pthread -o "$OUT/helper" control/control.c control/tests/stub.c control/tests/serve.c -lm
   HELPER="$OUT/helper"
   export HELPER
 fi
