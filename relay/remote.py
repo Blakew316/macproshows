@@ -21,7 +21,7 @@ The phone:    GET  /phone/ws     a WebSocket: its commands in, the Mac Pro's sta
               POST /phone/ask    a question for the Mac Pro (its episodes of a show): waits 15 s at most for the reply
               POST /phone/wake   wakes a sleeping Mac Pro over the home network (wol.py)
 
-On the home network the phone talks to the Mac Pro directly (Sources/Direct.swift) and this is only the way in from
+On the home network the phone talks to the Mac Pro directly (Shared/Direct.swift) and this is only the way in from
 elsewhere, and the one that can wake it.
 
 Runs under Apple's /usr/bin/python3 (3.9), standard library only, as a LaunchAgent (relay/install.sh). Its tests:
@@ -120,11 +120,13 @@ def online():
 
 
 def heard():
-    """Something just came from the Mac Pro, so it's there (with `cond` held). The phones are told at once when
-    that's news."""
+    """Something just came from the Mac Pro, so it's there (with `cond` held). When that's news the phones are told
+    at once, and the log says how long it had said nothing (the place to look when the remote has been losing it)."""
     was = online()
+    before = state["seen"]
     state["seen"] = time.time()
     if not was:
+        log("the Mac Pro is back after %.1f s of silence" % (state["seen"] - before) if before else "the Mac Pro is here")
         changed()
 
 

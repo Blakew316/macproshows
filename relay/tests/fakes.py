@@ -50,6 +50,14 @@ class Meeting:
         self.server.server_close()
         shutil.rmtree(self.dir, ignore_errors=True)
 
+    def logged(self):
+        """The lines the meeting point has written to its log so far."""
+        try:
+            with open(remote.LOG) as f:
+                return f.read().splitlines()
+        except OSError:
+            return []
+
     def http(self, method, path, body=None, key=KEY):
         """One request; (status, headers, the JSON answer or None)."""
         s = socket.create_connection(("127.0.0.1", self.port), timeout=10)

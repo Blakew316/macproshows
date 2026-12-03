@@ -80,6 +80,19 @@ class Liveness(MeetingCase):
         time.sleep(1.2)
         self.assertTrue(self.meeting.http("GET", "/phone/state")[2]["online"])
 
+    def test_the_log_says_when_a_silent_mac_is_back_and_how_long_it_was_gone(self):
+        mac = self.mac()
+        mac.state()
+        mac.quiet()
+        time.sleep(1.2)
+        back = self.mac()
+        back.state()
+        back.state()
+        lines = [line for line in self.meeting.logged() if "Mac Pro" in line]
+        self.assertEqual(len(lines), 2, lines)   # once when it's first there, once when it's back: not for each state
+        self.assertIn("the Mac Pro is here", lines[0])
+        self.assertRegex(lines[1], r"the Mac Pro is back after 1(\.\d)? s of silence")
+
     def test_the_phone_is_told_at_once_when_the_mac_goes(self):
         mac = self.mac()
         mac.state()
