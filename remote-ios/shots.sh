@@ -33,22 +33,26 @@ r = [x for x in json.load(sys.stdin)["runtimes"] if x.get("platform") == "iOS" a
 print(r[-1]["identifier"] if r else "")')
   DEV=$(xcrun simctl create "${DEVICE:-Remote shots}" "${DEVICE:-iPhone 17 Pro}" "$RT")
 fi
+echo "Starting the simulator $DEV"
 xcrun simctl boot "$DEV" 2>/dev/null || true
 xcrun simctl bootstatus "$DEV" -b >/dev/null
-# (A new simulator shows how to type by sliding the first time its keyboard comes up, over the keyboard.)
-xcrun simctl spawn "$DEV" defaults write com.apple.keyboard.ContinuousPath DidShowContinuousPathIntroduction -bool true || true
-xcrun simctl spawn "$DEV" defaults write com.apple.Preferences DidShowContinuousPathIntroduction -bool true || true
 xcrun simctl install "$DEV" "$APP"
 
 # A picture named $1, of the app opened with the rest (App.swift's -tab, Keyboard.swift's -keys, -armed and -held).
+# (Each is named as it's taken, so a run that stops says where.)
 shot() {
   name=$1
   shift
+  echo "Picture: $name"
   xcrun simctl terminate "$DEV" com.blakew316.macproshows.remote 2>/dev/null || true
   xcrun simctl launch "$DEV" com.blakew316.macproshows.remote "$@" >/dev/null
   sleep 9
   xcrun simctl io "$DEV" screenshot "$OUT/$name.png" >/dev/null 2>&1
 }
+# (A new simulator shows how to type by sliding the first time its keyboard comes up, over the keyboard, and only
+# that once: that time is spent here, on a picture that isn't kept.)
+shot first-keyboard -tab trackpad -keys keys
+rm -f "$OUT/first-keyboard.png"
 if [ -z "$PANEL" ]; then
   for t in watch remote trackpad search; do shot "$t" -tab "$t"; done
 fi
