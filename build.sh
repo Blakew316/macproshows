@@ -7,7 +7,7 @@ OUT=build/Shows.app
 rm -rf build && mkdir -p "$OUT/Contents/MacOS" "$OUT/Contents/Resources" "$OUT/Contents/Frameworks"
 xcrun swiftc -O -swift-version 5 -target x86_64-apple-macos10.13 \
   -Xlinker -rpath -Xlinker @executable_path/../Frameworks \
-  -o "$OUT/Contents/MacOS/Shows" Sources/*.swift
+  -o "$OUT/Contents/MacOS/Shows" Sources/*.swift Shared/*.swift
 BUILD=$(git rev-list --count HEAD 2>/dev/null || echo 1)
 sed "s/BUILD/$BUILD/" Resources/Info.plist > "$OUT/Contents/Info.plist"
 iconutil -c icns Resources/AppIcon.iconset -o "$OUT/Contents/Resources/AppIcon.icns"
@@ -28,16 +28,16 @@ plistlib.dump(d, open(sys.argv[2], "wb"))
 print("keys built in: " + ", ".join(sorted(d)))
 PY
 fi
-# The pointer helper (pointer/, Sources/PointerLink.swift): its version is its own source's fingerprint, so the Mac
-# Pro installs it again (and asks for Accessibility again) only when that changes.
-PV=$(cat pointer/main.c pointer/Info.plist | shasum | cut -c1-12)
-P="$OUT/Contents/Resources/Woodruff Watch Pointer.app"
-mkdir -p "$P/Contents/MacOS" "$P/Contents/Resources"
-xcrun clang -O2 -target x86_64-apple-macos10.13 -framework ApplicationServices -framework CoreFoundation \
-  -o "$P/Contents/MacOS/Pointer" pointer/main.c
-sed "s/POINTERVERSION/$PV/" pointer/Info.plist > "$P/Contents/Info.plist"
-cp "$OUT/Contents/Resources/AppIcon.icns" "$P/Contents/Resources/"
-codesign --force --sign - "$P"
+# The helper that moves the pointer and strikes keys (control/, Sources/ControlLink.swift): its version is its own
+# source's fingerprint, so the Mac Pro installs it again (and asks for Accessibility again) only when that changes.
+CV=$(cat control/control.c control/control.h control/backend.h control/mac.m control/Info.plist | shasum | cut -c1-12)
+C="$OUT/Contents/Resources/Woodruff Watch Control.app"
+mkdir -p "$C/Contents/MacOS" "$C/Contents/Resources"
+xcrun clang -O2 -fobjc-arc -target x86_64-apple-macos10.13 -framework AppKit -framework ApplicationServices \
+  -framework CoreFoundation -o "$C/Contents/MacOS/Control" control/control.c control/mac.m
+sed "s/CONTROLVERSION/$CV/" control/Info.plist > "$C/Contents/Info.plist"
+cp "$OUT/Contents/Resources/AppIcon.icns" "$C/Contents/Resources/"
+codesign --force --sign - "$C"
 # High Sierra has no Swift in the system (it came with 10.14.4): the app carries its own.
 xcrun swift-stdlib-tool --copy --platform macosx --scan-executable "$OUT/Contents/MacOS/Shows" \
   --destination "$OUT/Contents/Frameworks" --source-libraries "$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift-5.0/macosx"
