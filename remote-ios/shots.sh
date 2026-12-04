@@ -1,7 +1,7 @@
 #!/bin/sh
 # Pictures of the app from the simulator, for checking the look before a build goes to the iPhones: each tab, the
 # Mac page as Settings can have it (with its strip, with the edge's keys flicked away, bare, with a modifier down
-# and one held), the Commands page further down and searched, then the keyboard panel.
+# and one held, with its Wake Display button), the Commands page further down and searched, then the keyboard panel.
 #   ./remote-ios/shots.sh <folder>
 # APP=<a built WoodruffRemote.app> takes them of a build that's there already (sim-build.sh's), not one made here.
 # DEVICE=<a model, as "iPhone 13 mini"> takes them on that model, made if there's none: the narrowest screen is
@@ -39,8 +39,8 @@ xcrun simctl boot "$DEV" 2>/dev/null || true
 xcrun simctl bootstatus "$DEV" -b >/dev/null
 xcrun simctl install "$DEV" "$APP"
 
-# A picture named $1, of the app opened with the rest (App.swift's -tab, Prefs.swift's -show, CommandsView.swift's
-# -at and -find, Keyboard.swift's -keys, -armed and -held).
+# A picture named $1, of the app opened with the rest (App.swift's -tab and -wake, Prefs.swift's -show,
+# CommandsView.swift's -at and -find, Keyboard.swift's -keys, -armed and -held).
 # (Each is named as it's taken, so a run that stops says where.)
 shot() {
   name=$1
@@ -61,6 +61,9 @@ if [ -z "$PANEL" ]; then
   shot mac-closed -tab mac -show closed
   shot mac-bare -tab mac -show bare
   shot mac-held -tab mac -armed command -held shift
+  # (The Wake Display button in words, and as its sun alone once a modifier's chip shares the row.)
+  shot mac-wake -tab mac -wake show
+  shot mac-wake-held -tab mac -wake show -armed command
   shot commands-edit -tab commands -at Edit
   shot commands-keys -tab commands -at Keys
   shot commands-find -tab commands -find vol

@@ -47,7 +47,10 @@ pages and the library's search: Mac (the trackpad), Watch, Commands and Settings
   Command-click; tapped twice it's held on the Mac Pro until tapped again. The keyboard panel has the same row,
   and Tab and the arrows under it. Settings chooses what else is on the Mac page (a strip of shortcut keys, the
   keyboard's button), the tracking speed and the scrolling's direction, and whether the password is asked for
-  when the Mac Pro locks.
+  when the Mac Pro locks. Beside the chip that says the Mac Pro is there is Wake Display, for a television that
+  was switched off and on and came back showing nothing: it puts the Mac Pro's display out and lights it again,
+  which starts the picture afresh as pulling the cable out and in does. It uses commands Woodruff Watch already
+  had, so it needs no update there.
 - The helper. The pointer and keys are worked by a small app inside Woodruff Watch, Woodruff Watch Control
   (`control/`). It needs macOS's Accessibility permission, given once on the Mac Pro (System Preferences, Security
   & Privacy, Privacy, Accessibility); it asks by itself the first time, and the pointer goes on working through the

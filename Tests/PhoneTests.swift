@@ -1,11 +1,12 @@
 import Foundation
 
 // The iPhone app's side of things, where it needs no iPhone to check (remote-ios/Sources/Models.swift, MacKeys.swift,
-// MacCommands.swift, Prefs.swift, Route.swift, Sending.swift, PasswordOffer.swift and Holding.swift): what it reads of the Mac
-// Pro's state, its modifier keys, the Mac keys it has, the Commands page's list and its search, what the Settings
-// page's choices do to the trackpad, how it judges its lines, when it asks for the Mac Pro's password, and what it
-// says of what it holds down there. The keys and commands it sends are put through the Mac Pro's own reading of
-// them (Sources/Commands.swift), so the two apps can't come to mean different things by a name.
+// MacCommands.swift, Prefs.swift, Route.swift, Sending.swift, PasswordOffer.swift, Holding.swift and DisplayWake.swift):
+// what it reads of the Mac Pro's state, its modifier keys, the Mac keys it has, the Commands page's list and its
+// search, what the Settings page's choices do to the trackpad, how it judges its lines, when it asks for the Mac
+// Pro's password, what it says of what it holds down there, and what its Wake Display button sends. The keys and
+// commands it sends are put through the Mac Pro's own reading of them (Sources/Commands.swift), so the two apps
+// can't come to mean different things by a name.
 
 func phoneTests() {
     test("Phone: it reads the state the Mac Pro sends") {
@@ -268,6 +269,38 @@ func phoneTests() {
         _ = mods.strike()
         equal(mods.said?.shown ?? "", "⇧ held", "what's left stays until it's tapped again")
         equal(mods.said?.spoken ?? "", "Shift held on the Mac Pro")
+    }
+
+    test("Display: a screen that lost the picture has it sent afresh: the display put out, then lit") {
+        let steps = DisplayWake.steps(asleep: false)
+        equal(steps.map { $0.op }, ["displaySleep", "wake"])
+        equal(steps.first?.after ?? -1, 0, "put out at once")
+        check((steps.last?.after ?? 0) >= 2, "the screen is given time to see the picture go")
+        check((steps.last?.after ?? 9) < 5, "and it's lit before a Mac that waits five seconds asks for its password")
+        equal(DisplayWake.steps(asleep: nil).map { $0.op }, ["displaySleep", "wake"], "one that doesn't say is taken for lit")
+    }
+
+    test("Display: one that's out already is only lit") {
+        let steps = DisplayWake.steps(asleep: true)
+        equal(steps.map { $0.op }, ["wake"])
+        equal(steps.first?.after ?? -1, 0)
+    }
+
+    test("Display: what it sends are commands the Mac Pro has had all along") {
+        // (Read as text, as the Commands page's are below: none of that file builds without a Mac.)
+        let app = (try? String(contentsOfFile: "Sources/Remote.swift", encoding: .utf8)) ?? ""
+        check(!app.isEmpty, "Sources/Remote.swift is there to read")
+        let sent = DisplayWake.steps(asleep: false) + DisplayWake.steps(asleep: true)
+        check(!sent.isEmpty, "something is sent")
+        for step in sent {
+            check(app.contains("case \"\(step.op)\":"), "Woodruff Watch carries out \(step.op)")
+        }
+    }
+
+    test("Display: the button is free again once the picture has had time to come up") {
+        check(DisplayWake.length(asleep: true) >= 2, "a screen takes a moment to show a picture")
+        equal(DisplayWake.length(asleep: false) - DisplayWake.length(asleep: true), DisplayWake.steps(asleep: false).last?.after ?? 0,
+              "longer by the time the display is left out")
     }
 
     test("Mac keys: every key the phone has is one the Mac Pro knows") {

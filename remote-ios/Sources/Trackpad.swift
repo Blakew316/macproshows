@@ -4,9 +4,9 @@ import UIKit
 /// The Mac page: the phone as the Mac Pro's trackpad, and as little else as Settings leaves on it. One finger
 /// moves the pointer, a tap clicks (two quick taps double click), a two-finger tap right-clicks, two fingers scroll,
 /// and a finger held still for a moment grabs (to drag) until it lifts. Each click, grab and let-go is felt;
-/// scrolling ticks. Above the pad are whether the Mac Pro is there and the keyboard's button (the keyboard also
-/// comes up by itself when the Mac Pro has a text box open: KeyboardPanel), and a strip of shortcut keys when
-/// Settings puts one there. Escape and the modifier keys are in the pad's own bottom edge (EdgeKeys).
+/// scrolling ticks. Above the pad are whether the Mac Pro is there, the Wake Display button beside that (for a
+/// screen that came back on showing nothing) and the keyboard's button (the keyboard also comes up by itself
+/// when the Mac Pro has a text box open: KeyboardPanel), and a strip of shortcut keys when Settings puts one there. Escape and the modifier keys are in the pad's own bottom edge (EdgeKeys).
 struct TrackpadView: View {
     @EnvironmentObject var hub: Hub
     @EnvironmentObject var keyboard: KeyboardModel
@@ -20,7 +20,7 @@ struct TrackpadView: View {
     var body: some View {
         VStack(spacing: 14) {
             HStack {
-                StatusChip()
+                StatusChip(wake: true)
                 Spacer()
                 if keyboardButton {
                     RoundKey(symbol: "keyboard", label: "Keyboard", size: 44,

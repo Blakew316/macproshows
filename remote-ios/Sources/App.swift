@@ -65,19 +65,28 @@ struct RootView: View {
     }
 }
 
-/// Whether the Mac Pro is there: a small glass chip, which opens the Mac Pro's sheet. Beside it, the modifier keys
-/// that are down on the Mac Pro, for one key or click or until they're tapped again (the next command on any page
-/// goes with them; a tap lets them go; MacKeys.swift words it), and Update when there's a newer build of this app.
+/// Whether the Mac Pro is there: a small glass chip, which opens the Mac Pro's sheet. Beside it on the Mac page,
+/// while the Mac Pro is there, the Wake Display button: a screen that came back on showing nothing is sent the
+/// picture afresh (DisplayWake.swift). Then the modifier keys that are down on the Mac Pro, for one key or click
+/// or until they're tapped again (the next command on any page goes with them; a tap lets them go; MacKeys.swift
+/// words it), and Update when there's a newer build of this app.
 struct StatusChip: View {
     @EnvironmentObject var hub: Hub
     @EnvironmentObject var keyboard: KeyboardModel
     @Environment(\.openURL) private var openURL
+    @Environment(\.dynamicTypeSize) private var typeSize
+    /// Whether the Wake Display button stands beside the chip: on the Mac page it does.
+    var wake = false
     @State private var showing = false
+    // (`-wake show` stands the button there with no Mac Pro to ask: for pictures from the simulator,
+    // remote-ios/shots.sh.)
+    private let posed = UserDefaults.standard.string(forKey: "wake") != nil
 
     var body: some View {
         HStack(spacing: 8) {
             Button { showing = true } label: { chip }
                 .buttonStyle(PressScale())
+            if waker { wakeButton }
             if let down = keyboard.modifiers.said {
                 Button { keyboard.letGo() } label: {
                     Text(down.shown).font(.footnote.weight(.bold))
@@ -103,6 +112,7 @@ struct StatusChip: View {
         }
         .animation(.spring(response: 0.35), value: hub.update)
         .animation(.spring(response: 0.35), value: keyboard.modifiers.said?.shown)
+        .animation(.spring(response: 0.35), value: [waker, wordy, keyboard.waking])
         .sheet(isPresented: $showing) {
             MacProSheet(reach: hub.reach).environmentObject(hub).environmentObject(keyboard)
         }
@@ -120,6 +130,44 @@ struct StatusChip: View {
 
     private var standing: Standing {
         return Standing.of(configured: hub.configured, settled: hub.settled, reached: hub.reached, online: hub.online, locked: hub.state.locked == true)
+    }
+
+    /// Whether the Wake Display button is there: where it's wanted, while there's a Mac Pro to ask.
+    private var waker: Bool {
+        return wake && (hub.online || posed)
+    }
+
+    /// Whether the button has room for its words: it has while it shares the row with the plain chip alone. Once
+    /// a modifier's chip or Update is there too, or the chip says more (the Mac Pro is locked), or the phone's
+    /// text is set very large, it's its sun only: on the narrowest iPhone the words would be cut short.
+    private var wordy: Bool {
+        return keyboard.modifiers.said == nil && hub.update == nil && hub.state.locked != true && typeSize <= .xLarge
+    }
+
+    /// The Wake Display button, in the sheet's own words and with its sun (KeyboardModel.wakeDisplay carries it
+    /// out). It waits, dimmed, while a screen is given time to show the picture.
+    private var wakeButton: some View {
+        Button { keyboard.wakeDisplay() } label: {
+            wakeLabel.font(.footnote.weight(.semibold))
+                .lineLimit(1)
+                .padding(.horizontal, 12).padding(.vertical, 7)
+                .foregroundStyle(.white)
+                .contentShape(Capsule())
+                .glassEffect(Glass.regular.interactive(), in: .capsule)
+        }
+        .buttonStyle(PressScale())
+        .disabled(keyboard.waking)
+        .opacity(keyboard.waking ? 0.55 : 1)
+        .accessibilityLabel(keyboard.waking ? "Waking the display" : "Wake Display")
+        .accessibilityHint("Sends the Mac Pro's picture to its screen again")
+        .transition(.scale.combined(with: .opacity))
+    }
+
+    // (The sun is set in the text, so the button is as tall as the chip beside it whatever the sun's own height.)
+    private var wakeLabel: Text {
+        let sun = Image(systemName: "sun.max.fill")
+        if !wordy { return Text(sun) }
+        return keyboard.waking ? Text("\(sun) Waking…") : Text("\(sun) Wake Display")
     }
 }
 

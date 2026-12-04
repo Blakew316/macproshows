@@ -8,7 +8,8 @@ import SwiftUI
 /// (Unlock.swift).
 ///
 /// The modifier keys are held here for the whole app: the trackpad's bottom edge has the same four, the Commands
-/// page's keys and commands go with whichever are down, and a click on the trackpad does too.
+/// page's keys and commands go with whichever are down, and a click on the trackpad does too. The Mac page's Wake
+/// Display button is carried out here as well (wakeDisplay).
 final class KeyboardModel: ObservableObject {
     /// What the panel is for: typing on the Mac Pro, or its password when it's locked.
     enum Mode { case typing, unlock }
@@ -27,6 +28,8 @@ final class KeyboardModel: ObservableObject {
     /// Goes up each time the password is asked for: the field takes the keyboard again when the panel was up
     /// already (opened under the Mac Pro's sheet, where no keyboard comes).
     @Published private(set) var asked = 0
+    /// The Wake Display button was tapped, and a screen is still being given time to show the picture: it waits.
+    @Published private(set) var waking = false
     weak var hub: Hub?
     /// The box it was put away for (Done), so it doesn't come straight back for the same one.
     private var putAwayFor: String?
@@ -168,6 +171,25 @@ final class KeyboardModel: ObservableObject {
         label = "Type on the Mac Pro"
         text = ""
         sent = ""
+    }
+
+    // MARK: The Mac Pro's display
+
+    /// The Mac page's Wake Display button: the Mac Pro is asked to send its picture afresh, for a screen that came
+    /// back on showing nothing (DisplayWake.swift says with what, and when). Until that screen has had time to
+    /// show it, another tap asks nothing more. Should the Mac Pro lock when its display goes out, the panel asks
+    /// for its password as for any other lock: whoever wants the picture wants in.
+    func wakeDisplay() {
+        guard !waking, let hub else { return }
+        let asleep = hub.state.asleep
+        waking = true
+        struck += 1
+        for step in DisplayWake.steps(asleep: asleep) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + step.after) { [weak hub] in hub?.send(["op": step.op]) }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + DisplayWake.length(asleep: asleep)) { [weak self] in
+            self?.waking = false
+        }
     }
 
     // MARK: The Mac Pro's password
