@@ -105,7 +105,7 @@ final class DetailPage: Page {
     var onResize: (() -> Void)?
     var titleID: String { return item.id }
     /// Its first button (Play or Resume), pressed from the keyboard.
-    func pressMain() { buttons.first?.press() }
+    func pressMain() { buttons.first?.clickNow() }
 
     /// [play]: the video, what to call it, and where to start (nil: where it was left off).
     init(_ t: Title, play: @escaping (String, String, Double?) -> Void) {

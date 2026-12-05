@@ -6,7 +6,7 @@ import VideoToolbox
 /// decides most of it: with a card macOS decodes video on (H.264 and HEVC), films above 1080p play straight from
 /// Drive; otherwise the Mac Studio converts them, to the tallest picture this Mac's screen shows and this Mac keeps
 /// up with (it starts at the screen's size and steps down by itself if frames are dropped: `PlayerWindow.keep`).
-enum Power {
+enum Picture {
     static let h264 = VTIsHardwareDecodeSupported(kCMVideoCodecType_H264)
     static let hevc = VTIsHardwareDecodeSupported(kCMVideoCodecType_HEVC)
     private static let sizes = [1080, 1440, 2160]
@@ -56,7 +56,7 @@ final class PlayerWindow: NSWindowController, NSWindowDelegate {
     private var lastPos: Double
     private var reopens = 0
     private var placed = false
-    /// Bigger than 1080p. Played straight from Drive when this Mac's graphics card decodes it (`Power.direct4K`),
+    /// Bigger than 1080p. Played straight from Drive when this Mac's graphics card decodes it (`Picture.direct4K`),
     /// else as the Mac Studio's conversion, which begins at [offset] seconds into the film.
     private let big: Bool
     /// Asked of the Mac Studio (a big film this Mac can't decode itself, or one it tried and couldn't play).
@@ -67,6 +67,8 @@ final class PlayerWindow: NSWindowController, NSWindowDelegate {
     private var asked = 0
     private var droppedSeen = 0
     private var slowLooks = 0
+    /// The window is closing or closed: nothing is opened again from here on.
+    private var closed = false
     private var offset = 0.0
     private let durationMs: Double?
 
@@ -77,7 +79,7 @@ final class PlayerWindow: NSWindowController, NSWindowDelegate {
         self.file = file; self.name = name; self.titleID = titleID; lastPos = from
         let v = Library.shared.video(file)
         big = v.big
-        useStudio = v.big && !Power.direct4K
+        useStudio = v.big && !Picture.direct4K
         durationMs = v.durationMs
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 720),
                          styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
@@ -104,9 +106,10 @@ final class PlayerWindow: NSWindowController, NSWindowDelegate {
     }
 
     private func open(at seconds: Double) {
+        guard !closed else { return }
         placed = false
         Google.token { [weak self] t in
-            guard let self = self else { return }
+            guard let self = self, !self.closed else { return }
             guard case .success(let token) = t else { self.fail("Not signed in to Google. Close this and sign in again."); return }
             if self.useStudio { self.openViaStudio(at: seconds, token: token); return }
             self.viaStudio = false
@@ -124,7 +127,7 @@ final class PlayerWindow: NSWindowController, NSWindowDelegate {
     /// A film above 1080p: the Mac Studio fetches it, converts it to 1080p with its video engine, and hands it on.
     private func openViaStudio(at seconds: Double, token: String) {
         Studio.find { [weak self] host in
-            guard let self = self else { return }
+            guard let self = self, !self.closed else { return }
             guard let host = host else {
                 self.fail("This film is bigger than 1080p, too much for this Mac to play itself, and the Mac Studio, which converts it, didn't answer. Make sure it's on, then try again.")
                 return
@@ -135,17 +138,17 @@ final class PlayerWindow: NSWindowController, NSWindowDelegate {
 
     private func openViaStudio(at seconds: Double, token: String, host: String) {
         let base = "http://\(host):8790"
-        let tall = Power.tallest
+        let tall = Picture.tallest
         asked = tall
         droppedSeen = 0
         slowLooks = 0
-        Log.note("asking the Mac Studio for \(name) at up to \(tall)p (\(Power.words))")
+        Log.note("asking the Mac Studio for \(name) at up to \(tall)p (\(Picture.words))")
         var r = URLRequest(url: URL(string: "\(base)/start?id=\(file)&from=\(Int(seconds))&max=\(tall)")!)
         r.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         r.timeoutInterval = 75
         URLSession.shared.dataTask(with: r) { [weak self] data, resp, err in
             DispatchQueue.main.async {
-                guard let self = self else { return }
+                guard let self = self, !self.closed else { return }
                 let j = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? nil
                 guard (resp as? HTTPURLResponse)?.statusCode == 200, let path = j?["playlist"] as? String, let url = URL(string: base + path) else {
                     let why = (j?["error"] as? String) ?? err?.localizedDescription ?? "it didn't answer"
@@ -209,13 +212,13 @@ final class PlayerWindow: NSWindowController, NSWindowDelegate {
     /// two looks running, the picture is too big for it. The film is asked for again a size down, from where it is,
     /// and that size is kept for next time.
     private func watchFrames(_ item: AVPlayerItem, at pos: Double) {
-        guard viaStudio, player.rate > 0, let e = item.accessLog()?.events.last else { return }
+        guard viaStudio, !closed, player.rate > 0, let e = item.accessLog()?.events.last else { return }
         let total = e.numberOfDroppedVideoFrames
         let dropped = total >= droppedSeen ? total - droppedSeen : total
         droppedSeen = total
         slowLooks = dropped > 48 ? slowLooks + 1 : 0
-        guard slowLooks >= 2, Power.stepDown(from: asked) else { return }
-        Log.note("\(name) at \(asked)p dropped \(dropped) frames in ten seconds, twice: down to \(Power.tallest)p from now on")
+        guard slowLooks >= 2, Picture.stepDown(from: asked) else { return }
+        Log.note("\(name) at \(asked)p dropped \(dropped) frames in ten seconds, twice: down to \(Picture.tallest)p from now on")
         slowLooks = 0
         player.pause()
         open(at: pos)
@@ -281,6 +284,7 @@ final class PlayerWindow: NSWindowController, NSWindowDelegate {
     func toggleFullScreen() { window?.toggleFullScreen(nil) }
 
     func windowWillClose(_ notification: Notification) {
+        closed = true
         keep()
         player.pause()
         if let t = ticker { player.removeTimeObserver(t) }

@@ -77,8 +77,8 @@ final class PageButton: NSButton {
     required init?(coder: NSCoder) { fatalError() }
 
     @objc private func clicked() { onClick?() }
-    /// Pressed as if clicked (Return on a title's card).
-    func press() { onClick?() }
+    /// Does what a click on it does (Return on a title's card).
+    func clickNow() { onClick?() }
     /// A click counts even when it's the one that brings the window forward.
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { return true }
 
