@@ -18,9 +18,18 @@ shared with the Woodruff apps.
 
 ## Films above 1080p
 
-The Mac Pro can't play 4K itself. For a film bigger than 1080p, the app asks the Mac Studio's converter
-(`relay/relay.py`, port 8790), which fetches the film from Drive and converts it to 1080p as it plays with Apple's
-hardware video engine (ffmpeg with VideoToolbox: decoding, resizing and encoding all on the media engine; a 4K film
-costs about half of one processor core while it converts, about six times faster than it plays). Everything else
-plays straight from Drive. Set it up once on the Mac Studio: `./relay/install.sh` (runs at login, kept running; log
-in `~/Library/Logs/macproshows-relay.log`). The Mac Studio has to be on for 4K films.
+What the Mac Pro plays itself depends on its graphics card. With a card macOS decodes video on (H.264 and HEVC both,
+as `VTIsHardwareDecodeSupported` says), a film above 1080p plays straight from Drive; if that fails, or the card
+doesn't decode both, the app asks the Mac Studio's converter (`relay/relay.py`, port 8790), which fetches the film
+from Drive and converts it as it plays with Apple's hardware video engine (ffmpeg with VideoToolbox: decoding,
+resizing and encoding all on the media engine).
+
+The converter makes the tallest picture the Mac Pro asks for: 1080p (16 Mbit/s), 1440p (26) or 2160p (45). The Mac
+Pro asks for its screen's own size. If it then drops more than a fifth of the frames for twenty seconds, it asks
+again a size down, from where the film is, and keeps to that size from then on (`maxHeight` in its settings;
+`defaults delete com.blakew316.macproshows maxHeight` lets it try the screen's size again). What it found and asked for is
+in `~/Library/Logs/Woodruff Watch.log` on the Mac Pro.
+
+Everything else plays straight from Drive. Set the converter up once on the Mac Studio: `./relay/install.sh` (runs at
+login, kept running; log in `~/Library/Logs/macproshows-relay.log`). After that a newer `relay.py` in this folder
+takes over by itself, once nobody is watching. The Mac Studio has to be on for converted films.

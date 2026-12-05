@@ -104,6 +104,8 @@ final class DetailPage: Page {
     /// Its height changed (a season picked, episodes in): the card around it lays out again.
     var onResize: (() -> Void)?
     var titleID: String { return item.id }
+    /// Its first button (Play or Resume), pressed from the keyboard.
+    func pressMain() { buttons.first?.press() }
 
     /// [play]: the video, what to call it, and where to start (nil: where it was left off).
     init(_ t: Title, play: @escaping (String, String, Double?) -> Void) {
@@ -271,6 +273,7 @@ final class EpisodeRow: FlippedView {
 
     override func mouseEntered(with event: NSEvent) { layer?.backgroundColor = NSColor(calibratedWhite: 1, alpha: 0.12).cgColor }
     override func mouseExited(with event: NSEvent) { layer?.backgroundColor = NSColor(calibratedWhite: 1, alpha: 0.05).cgColor }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { return true }
     override func mouseUp(with event: NSEvent) {
         if bounds.contains(convert(event.locationInWindow, from: nil)) { onClick?() }
     }

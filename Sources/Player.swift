@@ -1,5 +1,47 @@
 import AppKit
 import AVKit
+import VideoToolbox
+
+/// What this Mac can play, and how big a picture is worth asking the Mac Studio for. The Mac Pro's graphics card
+/// decides most of it: with a card macOS decodes video on (H.264 and HEVC), films above 1080p play straight from
+/// Drive; otherwise the Mac Studio converts them, to the tallest picture this Mac's screen shows and this Mac keeps
+/// up with (it starts at the screen's size and steps down by itself if frames are dropped: `PlayerWindow.keep`).
+enum Power {
+    static let h264 = VTIsHardwareDecodeSupported(kCMVideoCodecType_H264)
+    static let hevc = VTIsHardwareDecodeSupported(kCMVideoCodecType_HEVC)
+    private static let sizes = [1080, 1440, 2160]
+
+    /// Films above 1080p play straight from Drive: the graphics card decodes both kinds of video they come in.
+    /// (`defaults write … direct4K -bool` says otherwise, either way.)
+    static var direct4K: Bool {
+        if UserDefaults.standard.object(forKey: "direct4K") != nil { return UserDefaults.standard.bool(forKey: "direct4K") }
+        return h264 && hevc
+    }
+
+    /// The tallest screen's height in pixels.
+    private static var screen: Int {
+        return NSScreen.screens.map { Int(($0.frame.height * $0.backingScaleFactor).rounded()) }.max() ?? 1080
+    }
+
+    /// The tallest picture to ask the Mac Studio for: the screen's own size, no taller than this Mac has kept up
+    /// with ("maxHeight", lowered by `stepDown`).
+    static var tallest: Int {
+        let fits = sizes.last(where: { $0 <= max(1080, screen) }) ?? 1080
+        let kept = UserDefaults.standard.integer(forKey: "maxHeight")
+        return kept >= 1080 ? min(fits, kept) : fits
+    }
+
+    /// This Mac dropped frames at [height]: the next size down from now on. False when there's none.
+    static func stepDown(from height: Int) -> Bool {
+        guard let lower = sizes.last(where: { $0 < height }) else { return false }
+        UserDefaults.standard.set(lower, forKey: "maxHeight")
+        return true
+    }
+
+    static var words: String {
+        return "video on the graphics card: H.264 \(h264 ? "yes" : "no"), HEVC \(hevc ? "yes" : "no"); screen \(screen) tall; asking for up to \(tallest)p"
+    }
+}
 
 /// A film or episode, full screen, in Apple's player, straight from Google Drive. Where it got to is kept every ten
 /// seconds and as it closes. Google's sign-in lasts an hour: when the player is turned away part-way, it's opened
@@ -14,9 +56,17 @@ final class PlayerWindow: NSWindowController, NSWindowDelegate {
     private var lastPos: Double
     private var reopens = 0
     private var placed = false
-    /// Bigger than 1080p: played as the Mac Studio's 1080p conversion, which begins at [offset] seconds into the film.
+    /// Bigger than 1080p. Played straight from Drive when this Mac's graphics card decodes it (`Power.direct4K`),
+    /// else as the Mac Studio's conversion, which begins at [offset] seconds into the film.
     private let big: Bool
+    /// Asked of the Mac Studio (a big film this Mac can't decode itself, or one it tried and couldn't play).
+    private var useStudio: Bool
     private var viaStudio = false
+    /// How tall a picture the Mac Studio was asked for, and how it's going: frames dropped as last counted, and how
+    /// many looks in a row dropped too many.
+    private var asked = 0
+    private var droppedSeen = 0
+    private var slowLooks = 0
     private var offset = 0.0
     private let durationMs: Double?
 
@@ -27,6 +77,7 @@ final class PlayerWindow: NSWindowController, NSWindowDelegate {
         self.file = file; self.name = name; self.titleID = titleID; lastPos = from
         let v = Library.shared.video(file)
         big = v.big
+        useStudio = v.big && !Power.direct4K
         durationMs = v.durationMs
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 720),
                          styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
@@ -57,7 +108,9 @@ final class PlayerWindow: NSWindowController, NSWindowDelegate {
         Google.token { [weak self] t in
             guard let self = self else { return }
             guard case .success(let token) = t else { self.fail("Not signed in to Google. Close this and sign in again."); return }
-            if self.big { self.openViaStudio(at: seconds, token: token); return }
+            if self.useStudio { self.openViaStudio(at: seconds, token: token); return }
+            self.viaStudio = false
+            self.offset = 0
             let asset = AVURLAsset(url: Drive.mediaURL(self.file), options: ["AVURLAssetHTTPHeaderFieldsKey": ["Authorization": "Bearer \(token)"]])
             let item = AVPlayerItem(asset: asset)
             self.statusWatch = item.observe(\.status) { [weak self] item, _ in
@@ -82,7 +135,12 @@ final class PlayerWindow: NSWindowController, NSWindowDelegate {
 
     private func openViaStudio(at seconds: Double, token: String, host: String) {
         let base = "http://\(host):8790"
-        var r = URLRequest(url: URL(string: "\(base)/start?id=\(file)&from=\(Int(seconds))")!)
+        let tall = Power.tallest
+        asked = tall
+        droppedSeen = 0
+        slowLooks = 0
+        Log.note("asking the Mac Studio for \(name) at up to \(tall)p (\(Power.words))")
+        var r = URLRequest(url: URL(string: "\(base)/start?id=\(file)&from=\(Int(seconds))&max=\(tall)")!)
         r.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         r.timeoutInterval = 75
         URLSession.shared.dataTask(with: r) { [weak self] data, resp, err in
@@ -119,7 +177,12 @@ final class PlayerWindow: NSWindowController, NSWindowDelegate {
             // The hour's sign-in ran out, or the connection dropped: opened again where it was, a few times.
             let now = player.currentTime().seconds
             let at = now.isFinite && now > 1 ? offset + now : lastPos
-            if reopens < 4 {
+            if big && !useStudio {
+                // Straight from Drive didn't play here after all: the Mac Studio's conversion instead.
+                Log.note("\(name) didn't play straight from Drive (\(item.error?.localizedDescription ?? "no reason given")); asking the Mac Studio")
+                useStudio = true
+                open(at: at)
+            } else if reopens < 4 {
                 reopens += 1
                 Google.dropToken()
                 DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.open(at: at) }
@@ -139,6 +202,23 @@ final class PlayerWindow: NSWindowController, NSWindowDelegate {
         lastPos = pos
         Progress.save(file, pos: pos, dur: dur, titleID: titleID, label: name)
         if player.rate > 0 { reopens = 0 }
+        watchFrames(item, at: pos)
+    }
+
+    /// The Mac Studio's conversion, looked at every ten seconds: when this Mac drops more than a fifth of the frames
+    /// two looks running, the picture is too big for it. The film is asked for again a size down, from where it is,
+    /// and that size is kept for next time.
+    private func watchFrames(_ item: AVPlayerItem, at pos: Double) {
+        guard viaStudio, player.rate > 0, let e = item.accessLog()?.events.last else { return }
+        let total = e.numberOfDroppedVideoFrames
+        let dropped = total >= droppedSeen ? total - droppedSeen : total
+        droppedSeen = total
+        slowLooks = dropped > 48 ? slowLooks + 1 : 0
+        guard slowLooks >= 2, Power.stepDown(from: asked) else { return }
+        Log.note("\(name) at \(asked)p dropped \(dropped) frames in ten seconds, twice: down to \(Power.tallest)p from now on")
+        slowLooks = 0
+        player.pause()
+        open(at: pos)
     }
 
     @objc private func ended(_ n: Notification) {

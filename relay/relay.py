@@ -1,5 +1,6 @@
 #!/usr/bin/python3
-"""The Mac Studio's half of Shows: films too big for the Mac Pro (above 1080p) converted to 1080p while they play.
+"""The Mac Studio's half of Shows: films too big for the Mac Pro (above 1080p) converted while they play, to the
+tallest picture the Mac Pro asks for (max=1080, 1440 or 2160; 1080 when it doesn't say).
 
 The Mac Pro asks /start with the film's Drive id, where to start, and its Google sign-in (Authorization header).
 This fetches the film from Drive, converts it with Apple's hardware video engine (ffmpeg, h264_videotoolbox: the
@@ -28,8 +29,21 @@ LOG = os.path.expanduser("~/Library/Logs/macproshows-relay.log")
 # app.zip. The app looks at /app/version and downloads /app/download to update itself.
 RELEASE = os.path.expanduser("~/Library/Application Support/macproshows-release")
 
+# The picture's height asked for -> its width, and the video's usual, most and buffered bit rates. (1080p was 8M:
+# soft in dark scenes and fast ones.)
+SIZES = {1080: (1920, "16M", "20M", "32M"), 1440: (2560, "26M", "32M", "52M"), 2160: (3840, "45M", "55M", "90M")}
+# This file as it was when this started: changed since (a newer one pulled), it stops once nobody is watching, and
+# launchd starts the new one.
+ME = os.path.abspath(__file__)
+MINE = os.path.getmtime(ME)
+
 lock = threading.Lock()
 sessions = {}  # id -> {"proc", "dir", "seen"}
+
+
+def size(asked):
+    """The size to convert to for [asked] (the height the Mac Pro wants): the tallest listed that's no taller."""
+    return max([h for h in SIZES if h <= asked] or [1080])
 
 
 def log(words):
@@ -57,10 +71,19 @@ def sweeper():
             for sid in [k for k, s in sessions.items() if time.time() - s["seen"] > IDLE]:
                 log("stopped %s (nobody watching)" % sid)
                 stop(sid)
+            idle = not sessions
+        try:
+            newer = os.path.getmtime(ME) != MINE
+        except OSError:
+            newer = False
+        if idle and newer:
+            log("a newer relay.py is here: stopping, to start as it")
+            os._exit(0)
 
 
-def start(file_id, start_at, token):
-    """Starts converting [file_id] from [start_at] seconds; the session's id once the first parts are ready."""
+def start(file_id, start_at, token, height=1080):
+    """Starts converting [file_id] from [start_at] seconds, to a picture no taller than [height]; the session's id
+    once the first parts are ready."""
     with lock:
         for sid in list(sessions):
             stop(sid)
@@ -68,11 +91,11 @@ def start(file_id, start_at, token):
         d = os.path.join(ROOT, sid)
         os.makedirs(d)
         url = "https://www.googleapis.com/drive/v3/files/%s?alt=media&supportsAllDrives=true" % file_id
-        cmd = command(url, token, start_at, d, hardware=True)
+        cmd = command(url, token, start_at, d, hardware=True, height=height)
         err = open(os.path.join(d, "ffmpeg.log"), "w")
         proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=err)
         sessions[sid] = {"proc": proc, "dir": d, "seen": time.time()}
-        log("started %s: %s from %.0f s" % (sid, file_id, start_at))
+        log("started %s: %s from %.0f s at up to %dp" % (sid, file_id, start_at, height))
     # Ready once two parts are listed (about twelve seconds of film).
     playlist = os.path.join(d, "index.m3u8")
     hardware = True
@@ -86,7 +109,7 @@ def start(file_id, start_at, token):
                 if sid not in sessions:
                     return None, "stopped"
                 err = open(os.path.join(d, "ffmpeg.log"), "w")
-                proc = subprocess.Popen(command(url, token, start_at, d, hardware=False), stdout=subprocess.DEVNULL, stderr=err)
+                proc = subprocess.Popen(command(url, token, start_at, d, hardware=False, height=height), stdout=subprocess.DEVNULL, stderr=err)
                 sessions[sid]["proc"] = proc
             continue
         if proc.poll() is not None and not os.path.exists(playlist):
@@ -105,23 +128,24 @@ def start(file_id, start_at, token):
     return None, "it took too long to start"
 
 
-def command(url, token, start_at, d, hardware):
-    """ffmpeg reading the film from Drive and writing 1080p HLS into [d]. [hardware]: decoding and resizing on the
-    video engine too (a 4K film then costs about half of one core while it converts, against three for the
-    processor's resize)."""
+def command(url, token, start_at, d, hardware, height=1080):
+    """ffmpeg reading the film from Drive and writing HLS no taller than [height] into [d]. [hardware]: decoding and
+    resizing on the video engine too (a 4K film then costs about half of one core while it converts, against three
+    for the processor's resize)."""
+    width, rate, most, buffered = SIZES[size(height)]
     head = [FFMPEG, "-hide_banner", "-loglevel", "error", "-nostdin"]
     if hardware:
         head += ["-hwaccel", "videotoolbox", "-hwaccel_output_format", "videotoolbox_vld"]
-        scale = "scale_vt=w='min(1920,iw)':h=-2:color_matrix=bt709:color_primaries=bt709:color_transfer=bt709"
+        scale = "scale_vt=w='min(%d,iw)':h=-2:color_matrix=bt709:color_primaries=bt709:color_transfer=bt709" % width
     else:
-        scale = "scale='min(1920,iw)':-2:flags=bicubic,format=yuv420p"
+        scale = "scale='min(%d,iw)':-2:flags=bicubic,format=yuv420p" % width
     return head + [
         "-headers", "Authorization: Bearer %s\r\n" % token,
         "-ss", str(max(0.0, start_at)), "-i", url,
         "-map", "0:v:0", "-map", "0:a:0?",
         "-vf", scale,
-        "-c:v", "h264_videotoolbox", "-b:v", "8M", "-maxrate", "10M", "-bufsize", "16M", "-profile:v", "high",
-        "-c:a", "aac", "-ac", "2", "-b:a", "192k",
+        "-c:v", "h264_videotoolbox", "-b:v", rate, "-maxrate", most, "-bufsize", buffered, "-profile:v", "high",
+        "-c:a", "aac", "-ac", "2", "-b:a", "256k",
         "-f", "hls", "-hls_time", "6", "-hls_list_size", "0", "-hls_playlist_type", "event",
         "-hls_segment_filename", os.path.join(d, "part%05d.ts"), os.path.join(d, "index.m3u8")]
 
@@ -170,7 +194,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 start_at = float((q.get("from") or ["0"])[0])
             except ValueError:
                 start_at = 0.0
-            sid, why = start(file_id, start_at, auth[7:])
+            try:
+                height = size(int((q.get("max") or ["1080"])[0]))
+            except ValueError:
+                height = 1080
+            sid, why = start(file_id, start_at, auth[7:], height)
             if not sid:
                 return self.answer(502, json.dumps({"error": why}))
             return self.answer(200, json.dumps({"session": sid, "playlist": "/s/%s/index.m3u8" % sid}))
