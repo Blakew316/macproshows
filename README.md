@@ -33,3 +33,47 @@ in `~/Library/Logs/Woodruff Watch.log` on the Mac Pro.
 Everything else plays straight from Drive. Set the converter up once on the Mac Studio: `./relay/install.sh` (runs at
 login, kept running; log in `~/Library/Logs/macproshows-relay.log`). After that a newer `relay.py` in this folder
 takes over by itself, once nobody is watching. The Mac Studio has to be on for converted films.
+
+## The iPhone remote
+
+Woodruff Remote (`remote-ios/`) is the Mac Pro's trackpad and keyboard: the Mac Pro has no others. It has four
+pages and the library's search: Mac (the trackpad), Watch, Commands and Settings.
+
+- Two ways in. From anywhere, the phone and the Mac Pro meet at the Mac Studio (`relay/remote.py`, port 8792,
+  reached through Tailscale Funnel). On the home network the phone also connects straight to the Mac Pro (port
+  8793, `Shared/`), which is quicker and needs no internet; that line is encrypted with the remote key
+  (`remote.key=` in the keys file). The phone uses the direct line whenever it's up and falls back by itself: it
+  calls every address the Mac Pro gave it at nearly the same moment and takes the first to answer, and makes both
+  lines again as soon as it moves to another network. The first time, iOS asks whether the app may find devices
+  on the local network: without that it only goes through the Mac Studio.
+- A Mac's own keys. The Commands page lists what a Mac's menus and keyboard do, each with its shortcut beside it
+  as a menu writes them (Mission Control, Switch App, Spotlight, Force Quit, Copy and Paste, the media keys); a
+  tap carries one out and the field at its top finds one by name. Under the list are the keys an iPhone's
+  keyboard hasn't and F1 to F12, drawn as a keyboard's. The list is `remote-ios/Sources/MacCommands.swift`: a
+  command is added there and nowhere else.
+- The Mac page is the trackpad, with Escape, Control, Option, Command and Shift in its bottom edge (a flick down
+  puts them away). A modifier tapped once goes with the next key or click, so Command and then a tap is a
+  Command-click; tapped twice it's held on the Mac Pro until tapped again. The keyboard panel has the same row,
+  and Tab and the arrows under it. Settings chooses what else is on the Mac page (a strip of shortcut keys, the
+  keyboard's button), the tracking speed and the scrolling's direction, and whether the password is asked for
+  when the Mac Pro locks. Beside the chip that says the Mac Pro is there is Wake Display, for a television that
+  was switched off and on and came back showing nothing: the Mac Pro looks again at what's plugged into it, as
+  Detect Displays in System Preferences does, and a television it saw all along is set to another mode for a
+  moment and back, which starts the picture afresh as pulling the cable out and in does (`Sources/Display.swift`).
+  The button says so when the Mac Pro sees no screen at all, and the Mac Pro's sheet says which it sees. A
+  Woodruff Watch from before this can only have its display put out and lit again, which brought no picture back.
+- The helper. The pointer and keys are worked by a small app inside Woodruff Watch, Woodruff Watch Control
+  (`control/`). It needs macOS's Accessibility permission, given once on the Mac Pro (System Preferences, Security
+  & Privacy, Privacy, Accessibility); it asks by itself the first time, and the pointer goes on working through the
+  helper before it until then. It's installed again only when its own code changes, so the permission is kept
+  from one update of Woodruff Watch to the next.
+- Locked and asleep. When the Mac Pro is locked the phone asks for its password and the helper types it at the
+  locked screen; it's kept nowhere. A Mac Pro that's asleep is woken by the Mac Studio calling it on the home
+  network, which needs "Wake for network access" in Energy Saver on the Mac Pro; the phone can also keep it from
+  sleeping by itself.
+- What isn't passed on. Command-Q and Command-W in front of Woodruff Watch itself, and Shift-Command-Q anywhere:
+  they'd quit it or log out, and the phone couldn't bring it back.
+- Tests: `Tests/run.sh` (the Swift that needs no Mac or iPhone), `control/tests/run.sh` (the helper),
+  `python3 -m unittest discover -s relay/tests` (the meeting point). The check on GitHub runs them and builds both
+  apps on a Mac. A change to the iPhone app also gets pictures of it from a simulator there (`remote-ios/shots.sh`,
+  kept with the run), to look at before a build goes to the iPhones.
