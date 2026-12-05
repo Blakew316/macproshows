@@ -208,6 +208,8 @@ enum Remote {
         if let app = NSWorkspace.shared.frontmostApplication?.localizedName { s["app"] = app }
         if !net.cards.isEmpty { s["lan"] = net.cards.map { $0.said } }
         if let wakes = net.wakes { s["womp"] = wakes }
+        // (By saying which screens it sees, it also says it can look for them again: "displayWake", below.)
+        s["screens"] = Screens.said(Display.seen())
         if listening != 0 { s["direct"] = ["port": Int(listening), "hosts": Lan.hosts(net.cards, name: net.name)] }
         if let v = volumeCache.0 { s["volume"] = v; s["volumeKind"] = "mac" }
         else if let p = p { s["volume"] = p.filmVolume; s["volumeKind"] = "film" }
@@ -360,6 +362,9 @@ enum Remote {
         case "wake": Power.wake()
         case "sleep": Power.sleep()
         case "displaySleep": Power.displaySleep()
+        case "displayWake":
+            Power.wake()
+            Display.show(note: Log.note) { sendState(force: true) }
         case "lock": Power.lock()
         case "stayAwake": Power.stayAwake = c["on"] as? Bool ?? false; sendState(force: true)
         case "permission": ControlLink.prompt()

@@ -39,6 +39,9 @@ jobs:
         run: control/tests/run.sh
       - name: The phone's line to the Mac Pro, and the Mac Pro's keys and commands
         run: Tests/run.sh
+      - name: The Mac Pro's screens, asked of this Mac for real
+        timeout-minutes: 5
+        run: Tests/mac/run.sh
       - name: Woodruff Watch, for the Mac Pro (Intel, macOS 10.13)
         run: ./build.sh
       - name: Woodruff Remote, for the iPhone (for the simulator, unsigned)

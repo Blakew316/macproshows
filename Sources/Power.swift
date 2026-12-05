@@ -58,7 +58,7 @@ enum Power {
 
     /// Whether the display is dark (asleep, the Mac itself awake).
     static var displayAsleep: Bool {
-        return CGDisplayIsAsleep(CGMainDisplayID()) != 0
+        return Display.dark
     }
 
     /// Whether this Mac is kept from going to sleep by itself, so the phone always finds it (its display still

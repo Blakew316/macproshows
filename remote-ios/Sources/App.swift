@@ -66,10 +66,10 @@ struct RootView: View {
 }
 
 /// Whether the Mac Pro is there: a small glass chip, which opens the Mac Pro's sheet. Beside it on the Mac page,
-/// while the Mac Pro is there, the Wake Display button: a screen that came back on showing nothing is sent the
-/// picture afresh (DisplayWake.swift). Then the modifier keys that are down on the Mac Pro, for one key or click
-/// or until they're tapped again (the next command on any page goes with them; a tap lets them go; MacKeys.swift
-/// words it), and Update when there's a newer build of this app.
+/// while the Mac Pro is there, the Wake Display button: the Mac Pro looks for a screen that came back on showing
+/// nothing and sends it the picture afresh (DisplayWake.swift). Then the modifier keys that are down on the Mac
+/// Pro, for one key or click or until they're tapped again (the next command on any page goes with them; a tap
+/// lets them go; MacKeys.swift words it), and Update when there's a newer build of this app.
 struct StatusChip: View {
     @EnvironmentObject var hub: Hub
     @EnvironmentObject var keyboard: KeyboardModel
@@ -112,7 +112,7 @@ struct StatusChip: View {
         }
         .animation(.spring(response: 0.35), value: hub.update)
         .animation(.spring(response: 0.35), value: keyboard.modifiers.said?.shown)
-        .animation(.spring(response: 0.35), value: [waker, wordy, keyboard.waking])
+        .animation(.spring(response: 0.35), value: [waker, wordy, keyboard.waking, keyboard.noDisplay])
         .sheet(isPresented: $showing) {
             MacProSheet(reach: hub.reach).environmentObject(hub).environmentObject(keyboard)
         }
@@ -145,7 +145,8 @@ struct StatusChip: View {
     }
 
     /// The Wake Display button, in the sheet's own words and with its sun (KeyboardModel.wakeDisplay carries it
-    /// out). It waits, dimmed, while a screen is given time to show the picture.
+    /// out). It waits, dimmed, while a screen is given time to show the picture, and then says for a moment when
+    /// the Mac Pro saw no screen at all: no tap brings a picture then, it's the cable or the screen.
     private var wakeButton: some View {
         Button { keyboard.wakeDisplay() } label: {
             wakeLabel.font(.footnote.weight(.semibold))
@@ -158,13 +159,17 @@ struct StatusChip: View {
         .buttonStyle(PressScale())
         .disabled(keyboard.waking)
         .opacity(keyboard.waking ? 0.55 : 1)
-        .accessibilityLabel(keyboard.waking ? "Waking the display" : "Wake Display")
+        .accessibilityLabel(keyboard.waking ? "Waking the display" : keyboard.noDisplay ? "The Mac Pro found no display" : "Wake Display")
         .accessibilityHint("Sends the Mac Pro's picture to its screen again")
         .transition(.scale.combined(with: .opacity))
     }
 
     // (The sun is set in the text, so the button is as tall as the chip beside it whatever the sun's own height.)
     private var wakeLabel: Text {
+        if keyboard.noDisplay {
+            let sign = Image(systemName: "exclamationmark.triangle.fill")
+            return wordy ? Text("\(sign) No Display") : Text(sign)
+        }
         let sun = Image(systemName: "sun.max.fill")
         if !wordy { return Text(sun) }
         return keyboard.waking ? Text("\(sun) Waking…") : Text("\(sun) Wake Display")

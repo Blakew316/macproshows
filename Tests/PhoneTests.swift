@@ -16,8 +16,11 @@ func phoneTests() {
             "asleep": true, "stayAwake": false, "app": "Finder", "womp": true, "playing": false, "volume": 40,
             "volumeKind": "mac", "direct": ["port": 8793, "hosts": ["192.168.1.20", "Mac-Pro.local"]],
             "lan": [["name": "en0", "mac": "00:11:22:33:44:55", "ip": "192.168.1.20", "bcast": "192.168.1.255"]],
-            "typing": ["label": "Search", "text": "up", "secure": false]]
+            "typing": ["label": "Search", "text": "up", "secure": false], "screens": ["SNY 1920×1080 60 Hz"]]
         guard let state = MacState.read(sent) else { check(false, "it reads"); return }
+        equal(state.screens ?? [], ["SNY 1920×1080 60 Hz"])
+        check(MacState.read(["playing": false])?.screens == nil, "a Mac Pro from before it looked for its screens says nothing of them")
+        equal(MacState.read(["playing": false, "screens": [String]()])?.screens, [], "one that sees none says so")
         equal(state.locked, true)
         equal(state.asleep, true)
         equal(state.stayAwake, false)
@@ -271,36 +274,58 @@ func phoneTests() {
         equal(mods.said?.spoken ?? "", "Shift held on the Mac Pro")
     }
 
-    test("Display: a screen that lost the picture has it sent afresh: the display put out, then lit") {
-        let steps = DisplayWake.steps(asleep: false)
+    test("Display: a Mac Pro that can look for its screens again is asked to, and that's all") {
+        for asleep in [true, false, nil] as [Bool?] {
+            let steps = DisplayWake.steps(asleep: asleep, looks: true)
+            equal(steps.map { $0.op }, ["displayWake"], "whether its display is lit or out")
+            equal(steps.first?.after ?? -1, 0)
+            equal(DisplayWake.length(asleep: asleep, looks: true), DisplayWake.looking)
+        }
+    }
+
+    test("Display: one that can't has its display put out, then lit") {
+        let steps = DisplayWake.steps(asleep: false, looks: false)
         equal(steps.map { $0.op }, ["displaySleep", "wake"])
         equal(steps.first?.after ?? -1, 0, "put out at once")
         check((steps.last?.after ?? 0) >= 2, "the screen is given time to see the picture go")
         check((steps.last?.after ?? 9) < 5, "and it's lit before a Mac that waits five seconds asks for its password")
-        equal(DisplayWake.steps(asleep: nil).map { $0.op }, ["displaySleep", "wake"], "one that doesn't say is taken for lit")
+        equal(DisplayWake.steps(asleep: nil, looks: false).map { $0.op }, ["displaySleep", "wake"], "one that doesn't say is taken for lit")
     }
 
-    test("Display: one that's out already is only lit") {
-        let steps = DisplayWake.steps(asleep: true)
+    test("Display: one that can't, and whose display is out already, has it only lit") {
+        let steps = DisplayWake.steps(asleep: true, looks: false)
         equal(steps.map { $0.op }, ["wake"])
         equal(steps.first?.after ?? -1, 0)
     }
 
-    test("Display: what it sends are commands the Mac Pro has had all along") {
+    test("Display: every command it sends is one the Mac Pro carries out") {
         // (Read as text, as the Commands page's are below: none of that file builds without a Mac.)
         let app = (try? String(contentsOfFile: "Sources/Remote.swift", encoding: .utf8)) ?? ""
         check(!app.isEmpty, "Sources/Remote.swift is there to read")
-        let sent = DisplayWake.steps(asleep: false) + DisplayWake.steps(asleep: true)
-        check(!sent.isEmpty, "something is sent")
+        let sent = DisplayWake.steps(asleep: false, looks: false) + DisplayWake.steps(asleep: true, looks: false)
+            + DisplayWake.steps(asleep: false, looks: true)
+        equal(Set(sent.map { $0.op }), ["displaySleep", "wake", "displayWake"])
         for step in sent {
             check(app.contains("case \"\(step.op)\":"), "Woodruff Watch carries out \(step.op)")
         }
     }
 
     test("Display: the button is free again once the picture has had time to come up") {
-        check(DisplayWake.length(asleep: true) >= 2, "a screen takes a moment to show a picture")
-        equal(DisplayWake.length(asleep: false) - DisplayWake.length(asleep: true), DisplayWake.steps(asleep: false).last?.after ?? 0,
-              "longer by the time the display is left out")
+        check(DisplayWake.length(asleep: true, looks: false) >= 2, "a screen takes a moment to show a picture")
+        equal(DisplayWake.length(asleep: false, looks: false) - DisplayWake.length(asleep: true, looks: false),
+              DisplayWake.steps(asleep: false, looks: false).last?.after ?? 0, "longer by the time the display is left out")
+    }
+
+    test("Display: the Mac Pro is known to look for its screens when it says which it sees") {
+        check(DisplayWake.looks(screens: []), "none is still saying")
+        check(DisplayWake.looks(screens: ["SNY 1920×1080 60 Hz"]))
+        check(!DisplayWake.looks(screens: nil), "one that says nothing of them can't")
+    }
+
+    test("Display: the button says so when the Mac Pro looked and saw no screen") {
+        check(DisplayWake.missed(screens: []))
+        check(!DisplayWake.missed(screens: ["SNY 1920×1080 60 Hz"]))
+        check(!DisplayWake.missed(screens: nil), "of a Mac Pro that says nothing of its screens, nothing is said")
     }
 
     test("Mac keys: every key the phone has is one the Mac Pro knows") {

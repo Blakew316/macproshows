@@ -91,6 +91,8 @@ struct MacProSheet: View {
         .background(RoundedRectangle(cornerRadius: 14).fill(.white.opacity(0.06)))
         VStack(spacing: 8) {
             fact("Screen", [locked ? "Locked" : "Unlocked", hub.state.asleep == true ? "display off" : nil].compactMap { $0 }.joined(separator: " · "))
+            // (Which screens it sees: a television it doesn't see is why the television shows nothing.)
+            if let screens = hub.state.screens { fact("Display", screens.isEmpty ? "None found" : screens.joined(separator: ", ")) }
             if let app = hub.state.app { fact("In front", app) }
             fact("Pointer and keys", hub.state.control == true ? "Allowed" : hub.state.pointer == true ? "Pointer only" : "Not allowed yet")
             if let wakes = hub.state.womp { fact("Wakes for the network", wakes ? "Yes" : "No") }

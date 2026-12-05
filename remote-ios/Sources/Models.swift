@@ -47,6 +47,9 @@ struct MacState: Decodable, Equatable {
     /// It wakes when the network calls it; nil when macOS didn't say.
     var womp: Bool?
     var direct: DirectWay?
+    /// The screens it sees, each in a few words ("SNY 1920×1080 60 Hz"); none when it sees none. nil from a
+    /// Woodruff Watch before it looked for them, which can't look for them again either (DisplayWake.swift).
+    var screens: [String]?
 
     /// The state in [any], as it comes off the direct line or the meeting point's live line (already read from
     /// JSON). nil for what isn't one, the meeting point's {} for a Mac Pro it has never met included.

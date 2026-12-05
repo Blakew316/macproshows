@@ -30,6 +30,8 @@ final class KeyboardModel: ObservableObject {
     @Published private(set) var asked = 0
     /// The Wake Display button was tapped, and a screen is still being given time to show the picture: it waits.
     @Published private(set) var waking = false
+    /// The Mac Pro looked for its screens after the last tap and saw none: the button says so for a moment.
+    @Published private(set) var noDisplay = false
     weak var hub: Hub?
     /// The box it was put away for (Done), so it doesn't come straight back for the same one.
     private var putAwayFor: String?
@@ -177,18 +179,25 @@ final class KeyboardModel: ObservableObject {
 
     /// The Mac page's Wake Display button: the Mac Pro is asked to send its picture afresh, for a screen that came
     /// back on showing nothing (DisplayWake.swift says with what, and when). Until that screen has had time to
-    /// show it, another tap asks nothing more. Should the Mac Pro lock when its display goes out, the panel asks
-    /// for its password as for any other lock: whoever wants the picture wants in.
+    /// show it, another tap asks nothing more. A Mac Pro that looked for its screens and sees none has that said
+    /// on the button for a moment. Should the Mac Pro lock when its display goes out, the panel asks for its
+    /// password as for any other lock: whoever wants the picture wants in.
     func wakeDisplay() {
         guard !waking, let hub else { return }
         let asleep = hub.state.asleep
+        let looks = DisplayWake.looks(screens: hub.state.screens)
         waking = true
+        noDisplay = false
         struck += 1
-        for step in DisplayWake.steps(asleep: asleep) {
+        for step in DisplayWake.steps(asleep: asleep, looks: looks) {
             DispatchQueue.main.asyncAfter(deadline: .now() + step.after) { [weak hub] in hub?.send(["op": step.op]) }
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + DisplayWake.length(asleep: asleep)) { [weak self] in
-            self?.waking = false
+        DispatchQueue.main.asyncAfter(deadline: .now() + DisplayWake.length(asleep: asleep, looks: looks)) { [weak self] in
+            guard let self else { return }
+            self.waking = false
+            guard looks, DisplayWake.missed(screens: self.hub?.state.screens) else { return }
+            self.noDisplay = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + DisplayWake.telling) { [weak self] in self?.noDisplay = false }
         }
     }
 
