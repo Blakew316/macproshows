@@ -32,7 +32,8 @@ in `~/Library/Logs/Woodruff Watch.log` on the Mac Pro.
 
 Everything else plays straight from Drive. Set the converter up once on the Mac Studio: `./relay/install.sh` (runs at
 login, kept running; log in `~/Library/Logs/macproshows-relay.log`). After that a newer `relay.py` in this folder
-takes over by itself, once nobody is watching. The Mac Studio has to be on for converted films.
+takes over by itself, once nobody is watching; a converter started before it could do that is started again the same
+way by `publish.sh`, with each build (`relay/renew.py`). The Mac Studio has to be on for converted films.
 
 ## The iPhone remote
 
