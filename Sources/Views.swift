@@ -43,6 +43,11 @@ final class Backdrop: NSView {
 /// A view whose y runs downwards, as a page reads.
 class FlippedView: NSView {
     override var isFlipped: Bool { return true }
+    /// A title's card is up and this isn't part of it: it's under the card, and leaves the pointer alone.
+    var underCard: Bool {
+        guard let c = DetailCard.current else { return false }
+        return !isDescendant(of: c)
+    }
 }
 
 /// The app's capsule button: black on white (Play), or white on frosted glass.
@@ -72,6 +77,10 @@ final class PageButton: NSButton {
     required init?(coder: NSCoder) { fatalError() }
 
     @objc private func clicked() { onClick?() }
+    /// Does what a click on it does (Return on a title's card).
+    func clickNow() { onClick?() }
+    /// A click counts even when it's the one that brings the window forward.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { return true }
 
     override var intrinsicContentSize: NSSize {
         let s = attributedTitle.size()
@@ -154,10 +163,11 @@ final class PosterView: FlippedView {
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    override func mouseEntered(with event: NSEvent) { hover = true; NSCursor.pointingHand.set() }
-    override func mouseExited(with event: NSEvent) { hover = false; NSCursor.arrow.set() }
+    override func mouseEntered(with event: NSEvent) { guard !underCard else { return }; hover = true; NSCursor.pointingHand.set() }
+    override func mouseExited(with event: NSEvent) { hover = false; if !underCard { NSCursor.arrow.set() } }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { return true }
     override func mouseUp(with event: NSEvent) {
-        if bounds.contains(convert(event.locationInWindow, from: nil)) { onClick?(item) }
+        if !underCard, bounds.contains(convert(event.locationInWindow, from: nil)) { onClick?(item) }
     }
 }
 

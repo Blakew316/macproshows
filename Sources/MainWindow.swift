@@ -28,6 +28,9 @@ final class Magnifier: NSView {
 /// A title's page in a card in the middle of the window, the page behind it dimmed. A click outside it, Esc or its
 /// close button puts it away.
 final class DetailCard: FlippedView {
+    /// The card that's open (none: nil). What's under it rests while it's up: no poster there lights up or takes a
+    /// click (`FlippedView.underCard`).
+    static weak var current: DetailCard?
     let page: DetailPage
     var onClose: (() -> Void)?
     private let card = SolidView()
@@ -35,7 +38,10 @@ final class DetailCard: FlippedView {
     private let close = NSButton()
 
     /// The card itself: clicks in it stay in it (not taken as a click outside).
-    final class SolidView: FlippedView { override func mouseDown(with event: NSEvent) {} }
+    final class SolidView: FlippedView {
+        override func mouseDown(with event: NSEvent) {}
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { return true }
+    }
 
     init(_ page: DetailPage) {
         self.page = page
@@ -70,9 +76,27 @@ final class DetailCard: FlippedView {
 
     @objc private func closeNow() { onClose?() }
     override func mouseDown(with event: NSEvent) { onClose?() }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { return true }
     override var acceptsFirstResponder: Bool { return true }
     override func cancelOperation(_ sender: Any?) { onClose?() }
-    override func keyDown(with event: NSEvent) { if event.keyCode == 53 { onClose?() } else { super.keyDown(with: event) } }
+    /// Esc closes it; Return, Enter or Space is its Play (the card's first button), so it plays without the pointer.
+    override func keyDown(with event: NSEvent) {
+        switch event.keyCode {
+        case 53: onClose?()
+        case 36, 76, 49: page.pressMain()
+        default: super.keyDown(with: event)
+        }
+    }
+    /// The whole window is the card's while it's up: the wheel doesn't move the page under it, and the pointer is
+    /// the arrow over the dimmed page (a poster under it had left the hand).
+    override func scrollWheel(with event: NSEvent) {}
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard window != nil else { return }
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.cursorUpdate, .mouseMoved, .activeInKeyWindow, .inVisibleRect], owner: self, userInfo: nil))
+        NSCursor.arrow.set()
+    }
+    override func cursorUpdate(with event: NSEvent) { NSCursor.arrow.set() }
 
     override func layout() {
         super.layout()
@@ -103,6 +127,9 @@ final class MainWindow: NSWindowController, NSWindowDelegate, NSTextFieldDelegat
     private var stack: [Page] = []   // pages opened over a section, for Back
     private var player: PlayerWindow?
     private var card: DetailCard?
+    /// The library changed while a card was up: the page under it is made again once the card closes. (Made again
+    /// under the card, its new posters were drawn over the card and took the pointer: Play couldn't be clicked.)
+    private var stale = false
     /// A film is open (the updater waits for it to close).
     var playing: Bool { return player != nil }
     /// The film open now, for the phone remote.
@@ -156,6 +183,9 @@ final class MainWindow: NSWindowController, NSWindowDelegate, NSTextFieldDelegat
             return e
         }
         guard let content = window?.contentView else { return }
+        // One tree of layers for the whole window, so what's added last is on top, always. (Left to macOS, the
+        // posters had layers of their own among plain views, and High Sierra drew newer ones over the card.)
+        content.wantsLayer = true
         let backdrop = Backdrop(frame: content.bounds)
         backdrop.autoresizingMask = [.width, .height]
         content.addSubview(backdrop)
@@ -223,6 +253,7 @@ final class MainWindow: NSWindowController, NSWindowDelegate, NSTextFieldDelegat
         Library.shared.onChange = { [weak self] in
             Remote.libraryChanged()
             guard let self = self, self.stack.isEmpty else { return }
+            if self.card != nil { self.stale = true; return }
             if let s = self.page as? SearchPage { self.setPage(SearchPage(s.query, open: { [weak self] t in self?.open(t) }), showsBar: true) }
             else { self.openSection(self.kind, keepScroll: true) }
         }
@@ -298,8 +329,10 @@ final class MainWindow: NSWindowController, NSWindowDelegate, NSTextFieldDelegat
         guard let content = window?.contentView else { return }
         c.frame = content.bounds
         c.autoresizingMask = [.width, .height]
-        content.addSubview(c)
+        // Above everything in the window, whatever was added since the last card.
+        content.addSubview(c, positioned: .above, relativeTo: nil)
         card = c
+        DetailCard.current = c
         old?.removeFromSuperview()
         window?.makeFirstResponder(c)
         if animated && old == nil {
@@ -311,6 +344,12 @@ final class MainWindow: NSWindowController, NSWindowDelegate, NSTextFieldDelegat
     private func closeCard() {
         guard let c = card else { return }
         card = nil
+        DetailCard.current = nil
+        if stale {
+            stale = false
+            if let s = page as? SearchPage { setPage(SearchPage(s.query, open: { [weak self] t in self?.open(t) }), showsBar: true) }
+            else { openSection(kind, keepScroll: true) }
+        }
         NSAnimationContext.runAnimationGroup({ ctx in ctx.duration = 0.15; c.animator().alphaValue = 0 },
                                              completionHandler: { c.removeFromSuperview() })
     }
@@ -328,7 +367,8 @@ final class MainWindow: NSWindowController, NSWindowDelegate, NSTextFieldDelegat
     private func setPage(_ p: Page, showsBar: Bool) {
         page = p
         // Nothing has the typing focus unless someone clicked into the search (the phone's keyboard follows it).
-        if !(p is SearchPage) { window?.makeFirstResponder(nil) }
+        // (A card that's up keeps the keys: Esc and Return are its own.)
+        if !(p is SearchPage) { window?.makeFirstResponder(card) }
         bar.isHidden = !showsBar
         scroll.documentView = p
         relayout()

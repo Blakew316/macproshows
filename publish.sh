@@ -3,6 +3,10 @@
 # by itself (Sources/Updater.swift). Run after ./build.sh on the Mac Studio.
 set -e
 cd "$(dirname "$0")"
+# The converter running here takes a newer relay.py by itself. One started before it could is started again by this,
+# in the background, once it isn't converting a film (relay/renew.py); nothing happens when it's up to date. Before
+# the build is handed over, so the Mac Pro isn't fetching it from the converter at that moment.
+/usr/bin/python3 relay/renew.py </dev/null >/dev/null 2>&1 || true
 R=~/"Library/Application Support/macproshows-release"
 mkdir -p "$R"
 BUILD=$(/usr/libexec/PlistBuddy -c "Print CFBundleVersion" build/Shows.app/Contents/Info.plist)
