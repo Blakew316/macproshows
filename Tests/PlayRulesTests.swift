@@ -51,16 +51,16 @@ func playRulesTests() {
         // All its frames, or nearly: it keeps up, however long.
         for _ in 0..<50 { check(!k.look(shown: 23.4, rate: 23.976, steady: true)) }
         // Two slow looks, then a good one: the count starts over.
-        check(!k.look(shown: 12, rate: 23.976, steady: true))
-        check(!k.look(shown: 12, rate: 23.976, steady: true))
+        check(!k.look(shown: 14, rate: 23.976, steady: true))
+        check(!k.look(shown: 14, rate: 23.976, steady: true))
         check(!k.look(shown: 23.9, rate: 23.976, steady: true))
-        check(!k.look(shown: 12, rate: 23.976, steady: true))
-        check(!k.look(shown: 12, rate: 23.976, steady: true))
+        check(!k.look(shown: 14, rate: 23.976, steady: true))
+        check(!k.look(shown: 14, rate: 23.976, steady: true))
         // A look while it waits for the network, was just moved, or is hidden says nothing, and starts the count over.
         check(!k.look(shown: 2, rate: 23.976, steady: false))
-        check(!k.look(shown: 12, rate: 23.976, steady: true))
-        check(!k.look(shown: 12, rate: 23.976, steady: true))
-        check(k.look(shown: 12, rate: 23.976, steady: true))
+        check(!k.look(shown: 14, rate: 23.976, steady: true))
+        check(!k.look(shown: 14, rate: 23.976, steady: true))
+        check(k.look(shown: 14, rate: 23.976, steady: true))
         // Just under four fifths is slow; four fifths isn't.
         var edge = PlayRules.KeepsUp()
         for _ in 0..<10 { check(!edge.look(shown: 24 * 0.8, rate: 24, steady: true)) }
