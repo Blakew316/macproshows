@@ -48,7 +48,8 @@ def size(asked):
 
 
 def log(words):
-    with open(LOG, "a") as f:
+    # Always UTF-8, whatever this was started with: a film's name in another alphabet is kept, never an error.
+    with open(LOG, "a", encoding="utf-8", errors="replace") as f:
         f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + words + "\n")
 
 
@@ -56,6 +57,12 @@ def said(words):
     """What the Mac Pro's app tells of itself (/note), fit for one line of the log: nothing that isn't printable,
     and no more than 400 characters."""
     return "".join(c if c.isprintable() else " " for c in words)[:400].strip()
+
+
+def noted(query):
+    """The words of a /note, from its query. The app writes a space as %20 and leaves a plus as it is, so a plus
+    here is a plus (a film's name can have one), not the space a web form would mean by it."""
+    return said((parse_qs(query.replace("+", "%2B")).get("words") or [""])[0])
 
 
 def stop(sid):
@@ -184,7 +191,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.answer(200, json.dumps({"ok": True}))
         if u.path == "/note":
             # How films play on the Mac Pro, told by its app (Studio.tell), kept here where the app is built.
-            words = said((parse_qs(u.query).get("words") or [""])[0])
+            words = noted(u.query)
             if words:
                 log("%s says: %s" % (self.client_address[0], words))
             return self.answer(200, "{}")

@@ -7,12 +7,16 @@ enum Studio {
     static let candidates = ["Blakes-Mac-Studio.local", "192.168.68.50", "192.168.68.91"]
     private static var found: String?
 
-    /// The address that answers, on the main thread; nil when none does.
-    static func find(_ done: @escaping (String?) -> Void) {
+    /// The address that answers, on the main thread; nil when none does ([quiet]: without a line in the log).
+    static func find(quiet: Bool = false, _ done: @escaping (String?) -> Void) {
         if let f = found { done(f); return }
         let list = (UserDefaults.standard.string(forKey: "studio").map { [$0] } ?? []) + candidates
         func ask(_ i: Int) {
-            guard i < list.count else { Log.note("the Mac Studio didn't answer at \(list.joined(separator: ", "))"); DispatchQueue.main.async { done(nil) }; return }
+            guard i < list.count else {
+                if !quiet { Log.note("the Mac Studio didn't answer at \(list.joined(separator: ", "))") }
+                DispatchQueue.main.async { done(nil) }
+                return
+            }
             var r = URLRequest(url: URL(string: "http://\(list[i]):8790/ping")!)
             r.timeoutInterval = 4
             URLSession.shared.dataTask(with: r) { _, resp, _ in
@@ -30,17 +34,46 @@ enum Studio {
     /// Asked for again next time (it moved, or was off).
     static func forget() { found = nil }
 
+    /// The address a film is about to be held for, on the main thread: the kept one is asked once more first (three
+    /// seconds), and looked for afresh when it doesn't answer. (A Mac Studio that went off after it was found was
+    /// asked for the film unasked, and the film stood still until macOS gave up on it, over a minute.)
+    static func sure(_ done: @escaping (String?) -> Void) {
+        guard let kept = found else { find(done); return }
+        var r = URLRequest(url: URL(string: "http://\(kept):8790/ping")!)
+        r.timeoutInterval = 3
+        URLSession.shared.dataTask(with: r) { _, resp, _ in
+            let answers = (resp as? HTTPURLResponse)?.statusCode == 200
+            DispatchQueue.main.async {
+                if answers { done(kept); return }
+                found = nil
+                find(done)
+            }
+        }.resume()
+    }
+
     /// [words] into the Mac Studio's own log (relay.py's /note; ~/Library/Logs/macproshows-relay.log there), so how
     /// films play on this Mac can be read where the app is built: nobody has to sit at the Mac Pro. Sent and
     /// forgotten: a Mac Studio that's off, or an older converter that doesn't know /note, changes nothing here.
-    static func tell(_ words: String) {
-        find { host in
-            guard let host = host, var c = URLComponents(string: "http://\(host):8790/note") else { return }
+    /// [untilTaken]: sent again every ten minutes until the Mac Studio has taken it (what this Mac is, said once as
+    /// the app starts: it was lost whenever the converter there was off, or still the older one, at that moment).
+    static func tell(_ words: String, untilTaken: Bool = false) { send(words, untilTaken: untilTaken, again: false) }
+
+    private static func send(_ words: String, untilTaken: Bool, again: Bool) {
+        func later() {
+            guard untilTaken else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 600) { Studio.send(words, untilTaken: true, again: true) }
+        }
+        // Asked again, a Mac Studio that still doesn't answer isn't written down each time.
+        find(quiet: again) { host in
+            guard let host = host else { later(); return }
+            guard var c = URLComponents(string: "http://\(host):8790/note") else { return }
             c.queryItems = [URLQueryItem(name: "words", value: String(words.prefix(400)))]
             guard let url = c.url else { return }
             var r = URLRequest(url: url)
             r.timeoutInterval = 5
-            URLSession.shared.dataTask(with: r).resume()
+            URLSession.shared.dataTask(with: r) { _, resp, _ in
+                if (resp as? HTTPURLResponse)?.statusCode != 200 { later() }
+            }.resume()
         }
     }
 }
@@ -66,8 +99,8 @@ enum Log {
     }
 
     /// Noted here, and told to the Mac Studio's log too (how a film played: `Studio.tell`).
-    static func tell(_ words: String) {
+    static func tell(_ words: String, untilTaken: Bool = false) {
         note(words)
-        Studio.tell("build \(Updater.current): \(words)")
+        Studio.tell("build \(Updater.current): \(words)", untilTaken: untilTaken)
     }
 }

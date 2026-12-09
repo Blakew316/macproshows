@@ -26,6 +26,27 @@ class Said(unittest.TestCase):
     def test_names_in_other_alphabets_are_kept(self):
         self.assertEqual(relay.said("Amélie, 千と千尋の神隠し"), "Amélie, 千と千尋の神隠し")
 
+    def test_a_plus_in_a_films_name_stays_a_plus(self):
+        # As the app sends it: spaces as %20, the plus as it is, "&" and "=" escaped.
+        self.assertEqual(relay.noted("words=build%2079:%20playing%20Romeo%20+%20Juliet%20%26%20more%3D1"),
+                         "build 79: playing Romeo + Juliet & more=1")
+        self.assertEqual(relay.noted("words=Am%C3%A9lie"), "Amélie")
+        self.assertEqual(relay.noted(""), "")
+        self.assertEqual(relay.noted("other=1"), "")
+
+    def test_the_log_takes_any_name_whatever_this_was_started_with(self):
+        import tempfile
+        was = relay.LOG
+        with tempfile.TemporaryDirectory() as d:
+            relay.LOG = os.path.join(d, "log")
+            try:
+                relay.log("Amélie, 千と千尋の神隠し, \udcff")
+                with open(relay.LOG, encoding="utf-8") as f:
+                    line = f.read()
+            finally:
+                relay.LOG = was
+        self.assertIn("Amélie, 千と千尋の神隠し, ?", line)
+
 
 class Size(unittest.TestCase):
     def test_the_tallest_listed_size_no_taller_than_asked(self):

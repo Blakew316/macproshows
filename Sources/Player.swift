@@ -34,21 +34,37 @@ enum Picture {
             + "video decoded on the card: H.264 \(h264 ? "yes" : "no"), HEVC \(hevc ? "yes" : "no")"
     }()
 
+    /// What was learned on this Mac as it was (another card, processor or macOS) is forgotten, with the size it
+    /// stepped down to and whether it counts the frames it shows: once, before anything kept here is read or
+    /// written, whenever that first is (a film can be opened before `settle`).
+    private static let asItIs: Void = {
+        let kept = UserDefaults.standard
+        if kept.dictionary(forKey: "learned")?["machine"] as? String != machine {
+            kept.removeObject(forKey: "maxHeight")
+            kept.removeObject(forKey: "countsFrames")
+            kept.set(PlayRules.Learned.from(nil, machine: machine).stored, forKey: "learned")
+        }
+    }()
+
     /// What this Mac has learned of itself: the films and kinds of film it didn't keep up with, and the family's
     /// picks in the menu.
     static var learned: PlayRules.Learned {
-        get { return PlayRules.Learned.from(UserDefaults.standard.dictionary(forKey: "learned"), machine: machine) }
-        set { UserDefaults.standard.set(newValue.stored, forKey: "learned") }
+        get { _ = asItIs; return PlayRules.Learned.from(UserDefaults.standard.dictionary(forKey: "learned"), machine: machine) }
+        set { _ = asItIs; UserDefaults.standard.set(newValue.stored, forKey: "learned") }
     }
 
-    /// As the app starts: what was learned on this Mac as it was (another card, processor or macOS) is forgotten,
-    /// the size it stepped down to with it, and the Mac Studio's log is told what this Mac is.
+    /// This Mac has counted the frames it shows, in some film: from then on none at all is a picture standing
+    /// still, in a film opened later too (PlayRules.KeepsUp).
+    static var countsFrames: Bool {
+        get { _ = asItIs; return UserDefaults.standard.bool(forKey: "countsFrames") }
+        set { _ = asItIs; UserDefaults.standard.set(newValue, forKey: "countsFrames") }
+    }
+
+    /// A minute after the app starts (main.swift): the Mac Studio's log is told what this Mac is, until it has
+    /// taken it.
     static func settle() {
-        if UserDefaults.standard.dictionary(forKey: "learned")?["machine"] as? String != machine {
-            UserDefaults.standard.removeObject(forKey: "maxHeight")
-            learned = PlayRules.Learned.from(nil, machine: machine)
-        }
-        Log.tell("started on \(machine); screen \(screen) tall")
+        _ = asItIs
+        Log.tell("started on \(machine); screen \(screen) tall", untilTaken: true)
     }
 
     /// The file's track behind one of a playing film's (none while its file isn't read yet).
@@ -69,9 +85,10 @@ enum Picture {
             let code = CMFormatDescriptionGetMediaSubType(d)
             f.codec = String(bytes: [24, 16, 8, 0].map { UInt8((code >> $0) & 0xff) }, encoding: .ascii) ?? ""
             let size = a.naturalSize.applying(a.preferredTransform)
-            f.width = Int(abs(size.width).rounded())
-            f.height = Int(abs(size.height).rounded())
-            f.rate = Double(a.nominalFrameRate)
+            f.width = PlayRules.whole(Double(abs(size.width)))
+            f.height = PlayRules.whole(Double(abs(size.height)))
+            let rate = Double(a.nominalFrameRate)
+            f.rate = rate.isFinite && rate > 0 ? rate : 0
             f.pictureDecodes = a.isDecodable
             if let curve = CMFormatDescriptionGetExtension(d, extensionKey: kCMFormatDescriptionExtension_TransferFunction) as? String {
                 f.hdr = curve == (kCMFormatDescriptionTransferFunction_SMPTE_ST_2084_PQ as String)
@@ -96,6 +113,7 @@ enum Picture {
     /// The tallest picture to ask the Mac Studio for: the screen's own size, no taller than this Mac has kept up
     /// with ("maxHeight", lowered by `stepDown`).
     static var tallest: Int {
+        _ = asItIs
         let fits = sizes.last(where: { $0 <= max(1080, screen) }) ?? 1080
         let kept = UserDefaults.standard.integer(forKey: "maxHeight")
         return kept >= 1080 ? min(fits, kept) : fits
@@ -103,6 +121,7 @@ enum Picture {
 
     /// This Mac dropped frames at [height]: the next size down from now on. False when there's none.
     static func stepDown(from height: Int) -> Bool {
+        _ = asItIs
         guard let lower = sizes.last(where: { $0 < height }) else { return false }
         UserDefaults.standard.set(lower, forKey: "maxHeight")
         return true
@@ -122,10 +141,17 @@ final class PlayerWindow: NSWindowController, NSWindowDelegate {
     private let view = AVPlayerView()
     private let player = AVPlayer()
     private var statusWatch: NSKeyValueObservation?
+    /// The player starting, stopping, waiting for data or changing speed: a look just after says nothing of this
+    /// Mac (`settled`). (Only the phone's Play and skips said so: the player's own controls and a wait for data
+    /// didn't, and the first look after counted as a steady one.)
+    private var playingWatch: [NSKeyValueObservation] = []
     private var ticker: Any?
     private var lastPos: Double
     private var reopens = 0
     private var placed = false
+    /// Each open has its number: what comes back for one that another has overtaken (the menu picked twice, a
+    /// second skip while the Mac Studio was still being asked) is let go. (It replaced the film that was playing.)
+    private var opening = 0
     /// Bigger than 1080p. Played straight from Drive, at its full quality, whenever this Mac can (PlayRules); else as
     /// the Mac Studio's conversion, which begins at [offset] seconds into the film.
     private let big: Bool
@@ -149,6 +175,8 @@ final class PlayerWindow: NSWindowController, NSWindowDelegate {
     private var film: PlayRules.Film?
     private var keepsUp = PlayRules.KeepsUp()
     private var settled = Date()
+    /// The last look found it stopped, waiting or at another speed: the next one that finds it playing is its start.
+    private var halted = false
     private var played = false
     private var toldHow = false
     /// The window is closing or closed: nothing is opened again from here on.
@@ -188,6 +216,15 @@ final class PlayerWindow: NSWindowController, NSWindowDelegate {
         view.showsFullScreenToggleButton = true
         w.contentView = view
         ticker = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 10, preferredTimescale: 1), queue: .main) { [weak self] _ in self?.keep() }
+        // (At once when the change is made on the main thread, a click on the player's own Play: the ten-second
+        // look that the same click brings comes after it.)
+        let moved: () -> Void = { [weak self] in
+            if Thread.isMainThread { self?.settled = Date() } else { DispatchQueue.main.async { self?.settled = Date() } }
+        }
+        playingWatch = [
+            player.observe(\.timeControlStatus) { _, _ in moved() },
+            player.observe(\.rate) { _, _ in moved() },
+        ]
         NotificationCenter.default.addObserver(self, selector: #selector(ended), name: .AVPlayerItemDidPlayToEndTime, object: nil)
         open(at: from)
     }
@@ -201,20 +238,25 @@ final class PlayerWindow: NSWindowController, NSWindowDelegate {
 
     private func open(at seconds: Double) {
         guard !closed else { return }
+        opening += 1
+        let mine = opening
         placed = false
         settled = Date()
         Google.token { [weak self] t in
-            guard let self = self, !self.closed else { return }
+            guard let self = self, !self.closed, mine == self.opening else { return }
             guard case .success(let token) = t else { self.fail("Not signed in to Google. Close this and sign in again."); return }
-            if self.useStudio { self.openViaStudio(at: seconds, token: token); return }
+            if self.useStudio { self.openViaStudio(at: seconds, token: token, mine: mine); return }
             self.viaStudio = false
             self.offset = 0
             self.film = nil
-            self.keepsUp = PlayRules.KeepsUp()
+            self.keepsUp = PlayRules.KeepsUp(counted: Picture.countsFrames)
             let asset = AVURLAsset(url: Drive.mediaURL(self.file), options: ["AVURLAssetHTTPHeaderFieldsKey": ["Authorization": "Bearer \(token)"]])
             let item = AVPlayerItem(asset: asset)
             self.statusWatch = item.observe(\.status) { [weak self] item, _ in
-                DispatchQueue.main.async { self?.changed(item, from: seconds) }
+                DispatchQueue.main.async {
+                    guard let self = self, mine == self.opening else { return }
+                    self.changed(item, from: seconds)
+                }
             }
             self.player.replaceCurrentItem(with: item)
             self.player.play()
@@ -222,16 +264,16 @@ final class PlayerWindow: NSWindowController, NSWindowDelegate {
     }
 
     /// A film this Mac can't play itself, or doesn't keep up with: the Mac Studio fetches it, converts it with its
-    /// video engine to the size this Mac asks for, and hands it on.
-    private func openViaStudio(at seconds: Double, token: String) {
-        Studio.find { [weak self] host in
-            guard let self = self, !self.closed else { return }
+    /// video engine to the size this Mac asks for, and hands it on. [mine]: the open this is for (`opening`).
+    private func openViaStudio(at seconds: Double, token: String, mine: Int) {
+        Studio.sure { [weak self] host in
+            guard let self = self, !self.closed, mine == self.opening else { return }
             guard let host = host else { self.studioFailed("didn't answer", at: seconds); return }
-            self.openViaStudio(at: seconds, token: token, host: host)
+            self.openViaStudio(at: seconds, token: token, host: host, mine: mine)
         }
     }
 
-    private func openViaStudio(at seconds: Double, token: String, host: String) {
+    private func openViaStudio(at seconds: Double, token: String, host: String, mine: Int) {
         let base = "http://\(host):8790"
         let tall = Picture.tallest
         asked = tall
@@ -244,11 +286,14 @@ final class PlayerWindow: NSWindowController, NSWindowDelegate {
         URLSession.shared.dataTask(with: r) { [weak self] data, resp, err in
             DispatchQueue.main.async {
                 guard let self = self, !self.closed else { return }
+                // No answer at all: it may have moved or gone off, so it's looked for again next time.
+                if resp == nil { Studio.forget() }
+                // Overtaken by another open: whatever it answered is let go. (A conversion it started and nobody
+                // plays is stopped by the Mac Studio itself, at the next film asked of it or ten minutes on.)
+                guard mine == self.opening else { return }
                 let j = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? nil
                 guard (resp as? HTTPURLResponse)?.statusCode == 200, let path = j?["playlist"] as? String, let url = URL(string: base + path) else {
                     let why = (j?["error"] as? String) ?? err?.localizedDescription ?? "it didn't answer"
-                    // No answer at all: it may have moved or gone off, so it's looked for again next time.
-                    if resp == nil { Studio.forget() }
                     self.studioFailed("couldn't convert it (\(why))", at: seconds)
                     return
                 }
@@ -256,7 +301,10 @@ final class PlayerWindow: NSWindowController, NSWindowDelegate {
                 self.offset = seconds
                 let item = AVPlayerItem(url: url)
                 self.statusWatch = item.observe(\.status) { [weak self] item, _ in
-                    DispatchQueue.main.async { self?.changed(item, from: 0) }
+                    DispatchQueue.main.async {
+                        guard let self = self, mine == self.opening else { return }
+                        self.changed(item, from: 0)
+                    }
                 }
                 self.player.replaceCurrentItem(with: item)
                 self.player.play()
@@ -336,7 +384,12 @@ final class PlayerWindow: NSWindowController, NSWindowDelegate {
                 // (A big film that had been playing here went to the Mac Studio at this point, an hour in.)
                 reopens += 1
                 Google.dropToken()
-                DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.open(at: at) }
+                let mine = opening
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+                    // Not when something else opened it meanwhile (the menu, a skip).
+                    guard let self = self, mine == self.opening else { return }
+                    self.open(at: at)
+                }
             } else if here {
                 Log.tell("\(name) kept stopping straight from Drive (\(words)): asking the Mac Studio")
                 studioWhy = "it kept stopping here (\(words))"
@@ -358,9 +411,12 @@ final class PlayerWindow: NSWindowController, NSWindowDelegate {
         guard pos.isFinite, pos > 0 else { return }
         lastPos = pos
         Progress.save(file, pos: pos, dur: dur, titleID: titleID, label: name)
-        if player.rate > 0 {
+        // Playing steadily for a while since it was opened or moved: what stopped it before is behind it. (Counted
+        // from nothing as soon as a reopened film was put back at its place, one that failed every time was opened
+        // again without end.)
+        if player.rate > 0, player.timeControlStatus == .playing, Date().timeIntervalSince(settled) >= 8 {
             reopens = 0
-            if !viaStudio, Date().timeIntervalSince(settled) >= 8 { played = true }
+            if !viaStudio { played = true }
         }
         watchFrames(item, at: pos)
         watchHere(item, at: pos)
@@ -385,24 +441,33 @@ final class PlayerWindow: NSWindowController, NSWindowDelegate {
     /// A big film playing straight from Drive, looked at every ten seconds: how many of its frames a second reach
     /// the screen. Under four fifths of them three looks running, while it plays steadily, and this Mac doesn't keep
     /// up with it (PlayRules.KeepsUp): the Mac Studio converts it from where it is, and it's remembered for the film,
-    /// and for its kind once a second film of the kind goes the same way. Not when the family picked "here" for it.
+    /// and for its kind once a second film of the kind goes the same way (none at all: for the film alone). Not when
+    /// the family picked "here" for it.
     private func watchHere(_ item: AVPlayerItem, at pos: Double) {
         guard big, !viaStudio, !closed, let film = film else { return }
-        let shown = Double(item.tracks.first(where: { $0.isEnabled && Picture.assetTrack($0)?.mediaType == .video })?.currentVideoFrameRate ?? 0)
+        let count = Double(item.tracks.first(where: { $0.isEnabled && Picture.assetTrack($0)?.mediaType == .video })?.currentVideoFrameRate ?? 0)
+        let shown = count.isFinite && count > 0 ? count : 0
+        let playing = player.rate == 1 && player.timeControlStatus == .playing
+        if !playing { halted = true } else if halted { halted = false; settled = Date() }
         let since = Date().timeIntervalSince(settled)
-        let steady = player.rate == 1 && player.timeControlStatus == .playing && since >= 15
-            && window?.occlusionState.contains(.visible) == true
+        let steady = playing && since >= 15 && window?.occlusionState.contains(.visible) == true
         let slow = keepsUp.look(shown: shown, rate: film.rate, steady: steady)
+        if keepsUp.counted, !Picture.countsFrames { Picture.countsFrames = true }
+        let of = "\(PlayRules.whole(shown)) of its \(PlayRules.whole(film.rate)) frames a second"
         if steady, !toldHow, since >= 60 {
             toldHow = true
-            Log.tell(shown > 0 ? "\(name) (\(film.kind)) shows \(Int(shown.rounded())) of its \(Int(film.rate.rounded())) frames a second here"
-                               : "\(name) (\(film.kind)): this macOS doesn't count the frames it shows, so whether it keeps up isn't known")
+            Log.tell(shown > 0 ? "\(name) (\(film.kind)) shows \(of) here"
+                : keepsUp.counted ? "\(name) (\(film.kind)) shows no picture here just now"
+                : "\(name) (\(film.kind)): this macOS doesn't count the frames it shows, so whether it keeps up isn't known")
         }
         guard slow, !studioGone, !Picture.learned.chosenDirect(file) else { return }
+        // No frames at all may be this one file: the film is remembered, and nothing is counted against its kind.
+        let still = shown == 0
         var learned = Picture.learned
-        learned.noteSlow(film: file, kind: film.kind)
+        learned.noteSlow(film: file, kind: still ? nil : film.kind)
         Picture.learned = learned
-        Log.tell("\(name) (\(film.kind)) didn't keep up here: \(Int(shown.rounded())) of its \(Int(film.rate.rounded())) frames a second for half a minute. The Mac Studio converts it from here.")
+        Log.tell(still ? "\(name) (\(film.kind)) showed no picture here for half a minute. The Mac Studio converts it from here."
+                       : "\(name) (\(film.kind)) didn't keep up here: \(of) for half a minute. The Mac Studio converts it from here.")
         studioWhy = "this Mac didn't keep up with it"
         playsHere = true
         useStudio = true
@@ -509,6 +574,7 @@ final class PlayerWindow: NSWindowController, NSWindowDelegate {
         if let t = ticker { player.removeTimeObserver(t) }
         ticker = nil
         statusWatch = nil
+        playingWatch = []
         NotificationCenter.default.removeObserver(self)
         player.replaceCurrentItem(with: nil)
         onClose?()

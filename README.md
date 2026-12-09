@@ -29,13 +29,16 @@ A film goes to the Mac Studio's converter instead only when:
 - it's HDR and the Mac Pro's macOS is older than 10.15, which shows HDR washed out;
 - the Mac Pro doesn't keep up with it: under four fifths of the film's frames reach the screen for half a minute of
   steady playing. That film comes from the Mac Studio from then on, and after a second film of the same kind
-  (say "HEVC 2160p HDR") goes the same way, so does the whole kind.
+  (say "HEVC 2160p HDR") goes the same way, so does the whole kind. A film that shows no picture at all for that
+  long goes the same way, for that film alone;
+- it keeps stopping on the Mac Pro: opened again where it was four times running without playing on.
 
 What the Mac Pro learned is kept for the Mac as it is (`learned` in its settings): a new graphics card, processor or
 macOS is tried afresh. `defaults delete com.blakew316.macproshows learned` forgets it by hand. View > Play Through the
 Mac Studio switches the film that's open either way and keeps the pick for that film: picked for the Mac Pro, it
-stays there however it goes. `defaults write com.blakew316.macproshows direct4K -bool NO` sends every film above 1080p
-to the Mac Studio, as it was.
+stays there however it looks or goes (HDR on an older macOS and Dolby Vision alone too; only a film macOS can't decode
+still goes to the Mac Studio), and it no longer counts against its kind.
+`defaults write com.blakew316.macproshows direct4K -bool NO` sends every film above 1080p to the Mac Studio, as it was.
 
 The converter (`relay/relay.py`, port 8790) fetches the film from Drive and converts it as it plays with Apple's
 hardware video engine (ffmpeg with VideoToolbox: decoding, resizing and encoding all on the media engine). It makes
@@ -48,7 +51,8 @@ answer, a film the Mac Pro can play at all plays there after all.
 How each film above 1080p played (what its file holds, how many of its frames a second reached the screen, and why
 one went to the Mac Studio) is in `~/Library/Logs/Woodruff Watch.log` on the Mac Pro, and the app tells the same to
 the converter (`/note`), which keeps it in its own log on the Mac Studio: nobody has to sit at the Mac Pro to know.
-As it starts, the app says there what the Mac Pro is: its macOS, processor and graphics card.
+A minute after it starts, the app says there what the Mac Pro is (its macOS, processor and graphics card), and
+says it again every ten minutes until the Mac Studio has taken it.
 
 Everything else plays straight from Drive too. Set the converter up once on the Mac Studio: `./relay/install.sh` (runs
 at login, kept running; log in `~/Library/Logs/macproshows-relay.log`). After that a newer `relay.py` in this folder

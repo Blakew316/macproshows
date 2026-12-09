@@ -91,6 +91,58 @@ func playRulesTests() {
         for _ in 0..<10 { check(!unknown.look(shown: 5, rate: 0, steady: true)) }
     }
 
+    test("PlayRules: a film that shows no picture from its start is noticed once this Mac is known to count frames") {
+        // Frames counted in its first seconds, before it was steady, show the count works: none after is a still picture.
+        var k = PlayRules.KeepsUp()
+        check(!k.look(shown: 22, rate: 24, steady: false))
+        check(!k.look(shown: 0, rate: 24, steady: true))
+        check(!k.look(shown: 0, rate: 24, steady: true))
+        check(k.look(shown: 0, rate: 24, steady: true))
+        // Counted in another film before (kept in the settings).
+        var known = PlayRules.KeepsUp(counted: true)
+        check(!known.look(shown: 0, rate: 24, steady: true))
+        check(!known.look(shown: 0, rate: 24, steady: true))
+        check(known.look(shown: 0, rate: 24, steady: true))
+        check(known.counted)
+        // A look that isn't steady still starts the count over.
+        var broken = PlayRules.KeepsUp(counted: true)
+        check(!broken.look(shown: 0, rate: 24, steady: true))
+        check(!broken.look(shown: 0, rate: 24, steady: true))
+        check(!broken.look(shown: 0, rate: 24, steady: false))
+        check(!broken.look(shown: 0, rate: 24, steady: true))
+        // Never counted, in this film or before: nothing is concluded.
+        var never = PlayRules.KeepsUp()
+        for _ in 0..<5 { check(!never.look(shown: 0, rate: 24, steady: true)) }
+        check(!never.counted)
+        // A film whose rate isn't a number is never judged.
+        var odd = PlayRules.KeepsUp(counted: true)
+        for _ in 0..<5 { check(!odd.look(shown: 0, rate: .infinity, steady: true)) }
+        for _ in 0..<5 { check(!odd.look(shown: 0, rate: .nan, steady: true)) }
+    }
+
+    test("PlayRules: no picture at all is remembered for the film, not its kind") {
+        var l = PlayRules.Learned.from(nil, machine: "m")
+        l.noteSlow(film: "a", kind: nil)
+        l.noteSlow(film: "b", kind: nil)
+        check(l.viaStudio("a"))
+        check(l.viaStudio("b"))
+        equal(l.slowKinds, [])
+        equal(l.slow, [:])
+    }
+
+    test("PlayRules: what a file says of itself that isn't a number doesn't stop the app") {
+        equal(PlayRules.whole(23.976), 24)
+        equal(PlayRules.whole(.nan), 0)
+        equal(PlayRules.whole(.infinity), 0)
+        equal(PlayRules.whole(-.infinity), 0)
+        equal(PlayRules.whole(1e300), 1_000_000_000)
+        var f = uhd
+        f.rate = .infinity
+        equal(f.words, "HEVC 2160p 60, 3840 by 2160")
+        f.rate = .nan
+        equal(f.words, "HEVC 2160p, 3840 by 2160")
+    }
+
     test("PlayRules: what this Mac learned is kept, for the film at once and for its kind after two films") {
         var l = PlayRules.Learned.from(nil, machine: "macOS 12.7, X5690, RX 580")
         check(!l.viaStudio("a"))
@@ -124,19 +176,42 @@ func playRulesTests() {
         var l = PlayRules.Learned.from(nil, machine: "m")
         l.noteSlow(film: "a", kind: "HEVC 2160p")
         l.noteSlow(film: "b", kind: "HEVC 2160p")
+        l.noteSlow(film: "c", kind: "HEVC 2160p")
         l.choose(film: "a", studio: false)
         check(!l.viaStudio("a"))
         check(l.chosenDirect("a"))
-        // Its kind is still slow for the others, but not for the one picked.
+        // Its kind is still slow for the others (two films of it are left), but not for the one picked.
         equal(PlayRules.way(uhd, major: 12, minor: 7, slow: l.slowKinds, chosen: l.chosenDirect("a")), .direct)
-        check(PlayRules.way(uhd, major: 12, minor: 7, slow: l.slowKinds, chosen: l.chosenDirect("c")) != .direct)
+        check(PlayRules.way(uhd, major: 12, minor: 7, slow: l.slowKinds, chosen: l.chosenDirect("d")) != .direct)
+        // Picked for here, a film no longer counts against its kind: one film short of slow, the kind is tried again.
+        l.choose(film: "b", studio: false)
+        equal(l.slowKinds, [])
+        equal(PlayRules.way(uhd, major: 12, minor: 7, slow: l.slowKinds, chosen: l.chosenDirect("d")), .direct)
+        check(l.viaStudio("c"))
+        // Picked for the Mac Studio, what was learned of its kind stays.
+        l.noteSlow(film: "e", kind: "H.264 2160p")
+        l.choose(film: "e", studio: true)
+        equal(l.slow["H.264 2160p"] ?? [], ["e"])
+        check(l.viaStudio("e"))
+        check(!l.chosenDirect("e"))
         // A pick can't make macOS decode what it can't.
         var f = uhd
         f.soundDecodes = false
         check(PlayRules.way(f, major: 12, minor: 7, slow: [], chosen: true) != .direct)
-        l.choose(film: "c", studio: true)
-        check(l.viaStudio("c"))
-        check(!l.chosenDirect("c"))
+        f = uhd
+        f.pictureDecodes = false
+        check(PlayRules.way(f, major: 12, minor: 7, slow: [], chosen: true) != .direct)
+        // It does stand over colours this Mac shows wrong: HDR before 10.15, and Dolby Vision alone.
+        f = uhd
+        f.hdr = true
+        check(PlayRules.way(f, major: 10, minor: 13, slow: []) != .direct)
+        equal(PlayRules.way(f, major: 10, minor: 13, slow: [], chosen: true), .direct)
+        f = uhd
+        f.dolbyOnly = true
+        check(PlayRules.way(f, major: 12, minor: 7, slow: []) != .direct)
+        equal(PlayRules.way(f, major: 12, minor: 7, slow: [], chosen: true), .direct)
+        // What's left survives the settings.
+        equal(PlayRules.Learned.from(l.stored, machine: "m"), l)
     }
 
     test("PlayRules: a film that can't be opened is told from a sign-in that ran out") {

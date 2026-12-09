@@ -41,8 +41,15 @@ enum PlayRules {
 
         /// For the log: "HEVC 2160p HDR, 3840 by 2160, 24 frames a second".
         var words: String {
-            return "\(kind), \(width) by \(height)" + (rate > 0 ? ", \(Int(rate.rounded())) frames a second" : "")
+            return "\(kind), \(width) by \(height)" + (rate > 0 && rate.isFinite ? ", \(PlayRules.whole(rate)) frames a second" : "")
         }
+    }
+
+    /// [x] to the nearest whole number, for a film's size and for the log; 0 for what isn't a number at all. (A file
+    /// can say anything of itself, and `Int` of what isn't a number stops the app with the film open.)
+    static func whole(_ x: Double) -> Int {
+        guard x.isFinite else { return 0 }
+        return Int(max(-1e9, min(1e9, x)).rounded())
     }
 
     /// Straight from Drive, or the Mac Studio's conversion and why.
@@ -55,13 +62,15 @@ enum PlayRules {
     static func showsHDR(major: Int, minor: Int) -> Bool { return major > 10 || (major == 10 && minor >= 15) }
 
     /// How [film] is played on a Mac with macOS [major].[minor] that has found the kinds [slow] too much for it.
-    /// [chosen]: the family picked "straight from Drive" for this film, so what was found slow doesn't count.
+    /// [chosen]: the family picked "straight from Drive" for this film in the menu. It then stays here however it
+    /// looks or goes: its colours and what was found slow don't count. (A pick can't make macOS decode what it can't.)
     static func way(_ film: Film, major: Int, minor: Int, slow: Set<String>, chosen: Bool = false) -> Way {
         if !film.pictureDecodes { return .studio("macOS here can't decode its picture") }
         if !film.soundDecodes { return .studio("macOS here can't decode its sound") }
+        if chosen { return .direct }
         if film.dolbyOnly { return .studio("it's Dolby Vision alone, which this Mac shows in the wrong colours") }
         if film.hdr && !showsHDR(major: major, minor: minor) { return .studio("it's HDR, which this macOS shows washed out") }
-        if !chosen && slow.contains(film.kind) { return .studio("this Mac didn't keep up with \(film.kind) films") }
+        if slow.contains(film.kind) { return .studio("this Mac didn't keep up with \(film.kind) films") }
         return .direct
     }
 
@@ -73,14 +82,19 @@ enum PlayRules {
         static let looks = 3
         private(set) var slow = 0
         /// A look once counted frames: the count works here, so none at all is the picture standing still.
-        private(set) var counted = false
+        private(set) var counted: Bool
+
+        /// [counted]: this Mac has counted frames before, in another film (kept in its settings). Without that, a
+        /// film that showed no picture from its start was taken for a macOS that doesn't count, and never noticed.
+        init(counted: Bool = false) { self.counted = counted }
 
         /// A look: [shown] frames a second reach the screen, of the film's [rate]. [steady]: it's playing at its own
         /// speed, on screen, not waiting for the network, and not just started or moved (else the look says nothing
         /// of this Mac, and the count starts over). True once this Mac plainly doesn't keep up.
         mutating func look(shown: Double, rate: Double, steady: Bool) -> Bool {
-            guard steady, rate >= 10 else { slow = 0; return false }
+            // Frames counted at any look, steady or not, show that the count works here.
             if shown > 0 { counted = true }
+            guard steady, rate >= 10, rate.isFinite else { slow = 0; return false }
             // No count at all, ever: this macOS doesn't say, and nothing is concluded.
             guard counted else { return false }
             // Exactly half its frames isn't this Mac falling behind: the file says twice the frames it has, or
@@ -110,16 +124,22 @@ enum PlayRules {
         /// The family picked "straight from Drive" for [film].
         func chosenDirect(_ film: String) -> Bool { return films[film] == "direct" }
 
-        /// This Mac didn't keep up with [film], of [kind].
-        mutating func noteSlow(film: String, kind: String) {
+        /// This Mac didn't keep up with [film], of [kind]. No [kind]: it showed no picture at all, which may be
+        /// that one file, so the film is remembered and nothing is counted against its kind.
+        mutating func noteSlow(film: String, kind: String?) {
             films[film] = "slow"
+            guard let kind = kind else { return }
             var list = slow[kind] ?? []
             if !list.contains(film) { list.append(film) }
             slow[kind] = list
         }
 
-        /// The family picked how [film] plays, in the menu.
-        mutating func choose(film: String, studio: Bool) { films[film] = studio ? "studio" : "direct" }
+        /// The family picked how [film] plays, in the menu. Picked for here, it no longer counts against its kind:
+        /// a kind left one film short of slow is tried again.
+        mutating func choose(film: String, studio: Bool) {
+            films[film] = studio ? "studio" : "direct"
+            if !studio { slow = slow.mapValues { $0.filter { $0 != film } }.filter { !$0.value.isEmpty } }
+        }
 
         /// As kept in the settings.
         var stored: [String: Any] { return ["machine": machine, "films": films, "slow": slow] }

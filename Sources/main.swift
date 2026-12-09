@@ -5,7 +5,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ n: Notification) {
         buildMenu()
-        Picture.settle()
         let m = MainWindow()
         main = m
         m.showWindow(nil)
@@ -15,6 +14,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Updater.busy = { [weak m] in m?.playing ?? false }
         Updater.start()
         Remote.start(m)
+        // What this Mac is (its graphics card, what it decodes) is asked a minute in, after the updater's first
+        // look: whatever asking did to the app on some Mac, a newer build would still get in first.
+        if !Check.on { DispatchQueue.main.asyncAfter(deadline: .now() + 60) { Picture.settle() } }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { return true }
