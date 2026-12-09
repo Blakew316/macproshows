@@ -21,6 +21,8 @@ import time
 LABEL = "com.blakew316.macproshows.relay"
 PLIST = os.path.expanduser("~/Library/LaunchAgents/%s.plist" % LABEL)
 LOG = os.path.expanduser("~/Library/Logs/macproshows-relay.log")
+# Where relay.py keeps the films it's converting, a folder each (its ROOT).
+ROOT = os.path.expanduser("~/Library/Caches/macproshows-relay")
 # How often it looks while a film is being converted, and how many times (a day of them).
 EVERY = 30
 LOOKS = 24 * 60 * 60 // EVERY
@@ -101,9 +103,23 @@ def converting(listing, pid):
     return False
 
 
+def watched(root=None):
+    """Whether the converter holds a film for someone: relay.py keeps a folder for each in its cache, from the film's
+    start until ten minutes after its last part was fetched. (ffmpeg converts a film several times faster than it's
+    watched and then only waits to be collected, so "no child running" isn't "nobody watching": the converter was
+    started again under a film half watched, and the film stopped.) None when the cache can't be read."""
+    try:
+        with os.scandir(root or ROOT) as entries:
+            return any(e.is_dir() for e in entries)
+    except OSError:
+        return None
+
+
 def busy(pid):
-    """Whether the converter is converting a film: True or False. None when that can't be told, and it's then
-    left alone."""
+    """Whether the converter is converting a film, or holds one that's being watched: True or False. None when that
+    can't be told, and it's then left alone."""
+    if watched():
+        return True
     text, code = ask("ps", "-A", "-o", "ppid=", "-o", "stat=")
     return converting(text, pid) if code == 0 and text else None
 

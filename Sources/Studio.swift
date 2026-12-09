@@ -72,7 +72,10 @@ enum Studio {
             var r = URLRequest(url: url)
             r.timeoutInterval = 5
             URLSession.shared.dataTask(with: r) { _, resp, _ in
-                if (resp as? HTTPURLResponse)?.statusCode != 200 { later() }
+                if (resp as? HTTPURLResponse)?.statusCode == 200 { return }
+                // No answer at all from the address kept: the next try looks for the Mac Studio afresh.
+                if untilTaken, resp == nil { DispatchQueue.main.async { found = nil } }
+                later()
             }.resume()
         }
     }

@@ -30,7 +30,7 @@ A film goes to the Mac Studio's converter instead only when:
 - the Mac Pro doesn't keep up with it: under four fifths of the film's frames reach the screen for half a minute of
   steady playing. That film comes from the Mac Studio from then on, and after a second film of the same kind
   (say "HEVC 2160p HDR") goes the same way, so does the whole kind. A film that shows no picture at all for that
-  long goes the same way, for that film alone;
+  long goes the same way, for that film alone. Nothing is judged while the Mac Pro's screen is dark or locked;
 - it keeps stopping on the Mac Pro: opened again where it was four times running without playing on.
 
 What the Mac Pro learned is kept for the Mac as it is (`learned` in its settings): a new graphics card, processor or
@@ -57,7 +57,9 @@ says it again every ten minutes until the Mac Studio has taken it.
 Everything else plays straight from Drive too. Set the converter up once on the Mac Studio: `./relay/install.sh` (runs
 at login, kept running; log in `~/Library/Logs/macproshows-relay.log`). After that a newer `relay.py` in this folder
 takes over by itself, once nobody is watching; a converter started before it could do that is started again the same
-way by `publish.sh`, with each build (`relay/renew.py`). The Mac Studio has to be on for converted films only.
+way by `publish.sh`, with each build (`relay/renew.py`). "Nobody is watching" is no film's folder left in the
+converter's cache (`~/Library/Caches/macproshows-relay`): a film's is kept until ten minutes after its last part was
+fetched. The Mac Studio has to be on for converted films only.
 
 ## The iPhone remote
 

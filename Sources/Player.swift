@@ -175,8 +175,13 @@ final class PlayerWindow: NSWindowController, NSWindowDelegate {
     private var film: PlayRules.Film?
     private var keepsUp = PlayRules.KeepsUp()
     private var settled = Date()
-    /// The last look found it stopped, waiting or at another speed: the next one that finds it playing is its start.
+    /// The last look found it stopped, waiting, at another speed or not on a lit screen: the next one that finds it
+    /// playing there is its start.
     private var halted = false
+    /// Google asked again for the sign-in, running (`open`).
+    private var asks = 0
+    /// It couldn't be played and says so (`fail`): nothing is opened again behind that.
+    private var gaveUp = false
     private var played = false
     private var toldHow = false
     /// The window is closing or closed: nothing is opened again from here on.
@@ -237,14 +242,31 @@ final class PlayerWindow: NSWindowController, NSWindowDelegate {
     }
 
     private func open(at seconds: Double) {
-        guard !closed else { return }
+        guard !closed, !gaveUp else { return }
         opening += 1
         let mine = opening
         placed = false
+        // Where it will be: until it's there, that's where it is (`position`).
+        lastPos = seconds
         settled = Date()
         Google.token { [weak self] t in
             guard let self = self, !self.closed, mine == self.opening else { return }
-            guard case .success(let token) = t else { self.fail("Not signed in to Google. Close this and sign in again."); return }
+            guard case .success(let token) = t else {
+                // Still signed in, and Google couldn't be reached just now (the hour's sign-in ran out as the
+                // connection dropped): asked again twice before the film is given up. (It ended at the first.)
+                if Google.signedIn, self.asks < 2 {
+                    self.asks += 1
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+                        guard let self = self, !self.closed, mine == self.opening else { return }
+                        self.open(at: seconds)
+                    }
+                    return
+                }
+                self.fail(Google.signedIn ? "Google couldn't be reached to sign in again. Check the internet connection, then try again."
+                                          : "Not signed in to Google. Close this and sign in again.")
+                return
+            }
+            self.asks = 0
             if self.useStudio { self.openViaStudio(at: seconds, token: token, mine: mine); return }
             self.viaStudio = false
             self.offset = 0
@@ -360,11 +382,20 @@ final class PlayerWindow: NSWindowController, NSWindowDelegate {
         case .readyToPlay:
             settled = Date()
             if big, !viaStudio, film == nil, !staysHere(item, from: seconds) { return }
-            if !placed, seconds > 5 {
-                placed = true
-                player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600), toleranceBefore: CMTime(seconds: 2, preferredTimescale: 600), toleranceAfter: CMTime(seconds: 2, preferredTimescale: 600))
+            guard !placed else { break }
+            guard seconds > 5 else { placed = true; break }
+            // It's at its place once the player has moved there, or ten seconds on if the player never says so.
+            // (Counted as there the moment it was asked, a skip or a menu pick in that second took its place for
+            // the film's start.)
+            let mine = opening
+            let there: () -> Void = { [weak self] in
+                guard let self = self, mine == self.opening, !self.closed else { return }
+                self.placed = true
             }
-            placed = true
+            player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600), toleranceBefore: CMTime(seconds: 2, preferredTimescale: 600), toleranceAfter: CMTime(seconds: 2, preferredTimescale: 600)) { _ in
+                DispatchQueue.main.async(execute: there)
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 10, execute: there)
         case .failed:
             let now = player.currentTime().seconds
             let at = now.isFinite && now > 1 ? offset + now : lastPos
@@ -448,9 +479,12 @@ final class PlayerWindow: NSWindowController, NSWindowDelegate {
         let count = Double(item.tracks.first(where: { $0.isEnabled && Picture.assetTrack($0)?.mediaType == .video })?.currentVideoFrameRate ?? 0)
         let shown = count.isFinite && count > 0 ? count : 0
         let playing = player.rate == 1 && player.timeControlStatus == .playing
-        if !playing { halted = true } else if halted { halted = false; settled = Date() }
+        // A screen that's dark or locked (the phone does both) shows no frames, whatever this Mac could do: nothing
+        // is judged then, nor in the first seconds after.
+        let seen = window?.occlusionState.contains(.visible) == true && !Display.dark && !Power.locked
+        if !(playing && seen) { halted = true } else if halted { halted = false; settled = Date() }
         let since = Date().timeIntervalSince(settled)
-        let steady = playing && since >= 15 && window?.occlusionState.contains(.visible) == true
+        let steady = playing && seen && since >= 15
         let slow = keepsUp.look(shown: shown, rate: film.rate, steady: steady)
         if keepsUp.counted, !Picture.countsFrames { Picture.countsFrames = true }
         let of = "\(PlayRules.whole(shown)) of its \(PlayRules.whole(film.rate)) frames a second"
@@ -483,6 +517,7 @@ final class PlayerWindow: NSWindowController, NSWindowDelegate {
     }
 
     private func fail(_ words: String) {
+        gaveUp = true
         guard let w = window else { return }
         if w.styleMask.contains(.fullScreen) { w.toggleFullScreen(nil) }
         let a = NSAlert()
@@ -525,6 +560,8 @@ final class PlayerWindow: NSWindowController, NSWindowDelegate {
 
     /// Where it is in the film, in seconds from its start.
     var position: Double {
+        // Being opened, or put at its place: where it will be.
+        guard placed else { return lastPos }
         let now = player.currentTime().seconds
         return offset + (now.isFinite ? now : 0)
     }
@@ -551,6 +588,9 @@ final class PlayerWindow: NSWindowController, NSWindowDelegate {
     /// it began), it's started again from there.
     func seek(to target: Double) {
         let t = max(0, length > 0 ? min(target, length - 2) : target)
+        // Still being opened or put at its place: opened at the new place instead. (A second skip while the Mac
+        // Studio was asked counted from where the film had been, so two made one.)
+        guard placed else { open(at: t); return }
         let local = t - offset
         if viaStudio {
             let reach = player.currentItem?.seekableTimeRanges.map { $0.timeRangeValue }.map { $0.start.seconds + $0.duration.seconds }.max() ?? 0

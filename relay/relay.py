@@ -85,14 +85,17 @@ def sweeper():
             for sid in [k for k, s in sessions.items() if time.time() - s["seen"] > IDLE]:
                 log("stopped %s (nobody watching)" % sid)
                 stop(sid)
-            idle = not sessions
-        try:
-            newer = os.path.getmtime(ME) != MINE
-        except OSError:
-            newer = False
-        if idle and newer:
-            log("a newer relay.py is here: stopping, to start as it")
-            os._exit(0)
+            if sessions:
+                continue
+            # Nobody is watching, and no film can start while this is held. (Looked at after it was let go, a film
+            # asked for in that moment started converting under a converter about to stop.)
+            try:
+                newer = os.path.getmtime(ME) != MINE
+            except OSError:
+                newer = False
+            if newer:
+                log("a newer relay.py is here: stopping, to start as it")
+                os._exit(0)
 
 
 def start(file_id, start_at, token, height=1080):
