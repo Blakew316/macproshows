@@ -3,6 +3,25 @@ import AVKit
 import Metal
 import VideoToolbox
 
+/// CoreMedia's own functions, found by name while the app runs, and its names written out. Asked for in the
+/// ordinary way, the app is built to look for them in Swift's CoreMedia library, and the one in the Mac Pro's macOS
+/// (12) doesn't have them: build 80 died there before it opened. (`build.sh` refuses a build that asks a Swift
+/// library for anything an older macOS doesn't have there.)
+enum Core {
+    private static let media = dlopen("/System/Library/Frameworks/CoreMedia.framework/CoreMedia", RTLD_LAZY)
+    private typealias Kind = @convention(c) (CMFormatDescription) -> UInt32
+    private typealias Extra = @convention(c) (CMFormatDescription, CFString) -> Unmanaged<AnyObject>?
+    private static let kindOf = media.flatMap { dlsym($0, "CMFormatDescriptionGetMediaSubType") }.map { unsafeBitCast($0, to: Kind.self) }
+    private static let extraOf = media.flatMap { dlsym($0, "CMFormatDescriptionGetExtension") }.map { unsafeBitCast($0, to: Extra.self) }
+
+    /// True when both were found.
+    static var found: Bool { return kindOf != nil && extraOf != nil }
+    /// The picture's four-letter code as a number (0 when it couldn't be asked).
+    static func kind(_ d: CMFormatDescription) -> UInt32 { return kindOf?(d) ?? 0 }
+    /// What the format says under [key].
+    static func extra(_ d: CMFormatDescription, _ key: String) -> Any? { return extraOf?(d, key as CFString)?.takeUnretainedValue() }
+}
+
 /// What this Mac plays itself, what it has learned of itself, and how big a picture is worth asking the Mac Studio
 /// for. A film above 1080p plays straight from Drive, at its full quality, whenever this Mac can (PlayRules): it's
 /// tried, and this Mac is watched while it plays. Only a film it can't play, or doesn't keep up with, comes as the Mac
@@ -82,21 +101,20 @@ enum Picture {
             }
             guard a.mediaType == .video, f.codec.isEmpty, let first = a.formatDescriptions.first else { continue }
             let d = first as! CMFormatDescription
-            let code = CMFormatDescriptionGetMediaSubType(d)
-            f.codec = String(bytes: [24, 16, 8, 0].map { UInt8((code >> $0) & 0xff) }, encoding: .ascii) ?? ""
+            let code = Core.kind(d)
+            f.codec = code == 0 ? "" : String(bytes: [24, 16, 8, 0].map { UInt8((code >> $0) & 0xff) }, encoding: .ascii) ?? ""
             let size = a.naturalSize.applying(a.preferredTransform)
             f.width = PlayRules.whole(Double(abs(size.width)))
             f.height = PlayRules.whole(Double(abs(size.height)))
             let rate = Double(a.nominalFrameRate)
             f.rate = rate.isFinite && rate > 0 ? rate : 0
             f.pictureDecodes = a.isDecodable
-            if let curve = CMFormatDescriptionGetExtension(d, extensionKey: kCMFormatDescriptionExtension_TransferFunction) as? String {
-                f.hdr = curve == (kCMFormatDescriptionTransferFunction_SMPTE_ST_2084_PQ as String)
-                    || curve == (kCMFormatDescriptionTransferFunction_ITU_R_2100_HLG as String)
+            if let curve = Core.extra(d, "CVImageBufferTransferFunction") as? String {
+                f.hdr = curve == "SMPTE_ST_2084_PQ" || curve == "ITU_R_2100_HLG"
             }
             // Dolby Vision says of itself whether an ordinary picture lies under it; one that says nothing has none.
             var note: [UInt8]?
-            if let atoms = CMFormatDescriptionGetExtension(d, extensionKey: kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms) as? [String: Any] {
+            if let atoms = Core.extra(d, "SampleDescriptionExtensionAtoms") as? [String: Any] {
                 for key in ["dvcC", "dvvC"] { if let bytes = atoms[key] as? Data { note = [UInt8](bytes) } }
             }
             f.dolbyOnly = note.map { PlayRules.dolbyOnly($0) } ?? ["dvh1", "dvhe"].contains(f.codec)

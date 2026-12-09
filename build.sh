@@ -5,10 +5,7 @@ set -e
 cd "$(dirname "$0")"
 OUT=build/Shows.app
 rm -rf build && mkdir -p "$OUT/Contents/MacOS" "$OUT/Contents/Resources" "$OUT/Contents/Frameworks"
-# CoreMedia is named here so its own names (CMFormatDescription...) are asked of CoreMedia itself. Left to Swift's
-# CoreMedia library, they are found on this Mac and not on the Mac Pro's older macOS, where the app then dies before
-# it opens (build 80).
-xcrun swiftc -O -swift-version 5 -target x86_64-apple-macos10.13 -framework CoreMedia \
+xcrun swiftc -O -swift-version 5 -target x86_64-apple-macos10.13 \
   -Xlinker -rpath -Xlinker @executable_path/../Frameworks \
   -o "$OUT/Contents/MacOS/Shows" Sources/*.swift Shared/*.swift
 BUILD=$(git rev-list --count HEAD 2>/dev/null || echo 1)
@@ -47,6 +44,8 @@ xcrun swift-stdlib-tool --copy --platform macosx --scan-executable "$OUT/Content
 # An older macOS has older Swift libraries than this Mac's, and an app that asks one of them for something it
 # doesn't have dies before it opens; opening it on this Mac can't show that. The copies carried here are the oldest
 # there are, so everything the app asks of a Swift library has to be in its carried copy, or nothing is built.
+# (CoreMedia's own functions and names are the known case: this SDK has them asked of Swift's CoreMedia library
+# whatever the linker is told, so the app finds them by name instead: `Core` in Sources/Player.swift.)
 BAD=0
 for L in "$OUT"/Contents/Frameworks/libswift*.dylib; do
   N=$(basename "$L" .dylib)
