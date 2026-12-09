@@ -5,6 +5,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ n: Notification) {
         buildMenu()
+        Picture.settle()
         let m = MainWindow()
         main = m
         m.showWindow(nil)
@@ -19,6 +20,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { return true }
 
     @objc private func refresh() { main?.refresh() }
+    /// A film above 1080p plays on this Mac itself when it can; this sends the one that's open to the Mac Studio's
+    /// converter instead, or brings it back (PlayerWindow.switchWay). Kept for that film.
+    @objc private func throughStudio() { main?.playerWindow?.switchWay() }
     @objc private func signOut() {
         Google.signOut()
         main?.start()
@@ -40,8 +44,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let view = NSMenu(title: "View")
         view.addItem(withTitle: "Enter Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f").keyEquivalentModifierMask = [.command, .control]
         view.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        view.addItem(.separator())
+        view.addItem(withTitle: "Play Through the Mac Studio", action: #selector(throughStudio), keyEquivalent: "").target = self
         viewItem.submenu = view
         NSApp.mainMenu = bar
+    }
+}
+
+extension AppDelegate: NSMenuItemValidation {
+    /// "Play Through the Mac Studio" is there to pick while a film above 1080p is open, ticked while that film
+    /// comes from the Mac Studio.
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        guard item.action == #selector(throughStudio) else { return true }
+        let film = main?.playerWindow
+        item.state = film?.eitherWay == true && film?.throughStudio == true ? .on : .off
+        return film?.eitherWay == true
     }
 }
 

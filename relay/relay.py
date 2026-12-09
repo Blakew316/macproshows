@@ -1,6 +1,7 @@
 #!/usr/bin/python3
-"""The Mac Studio's half of Shows: films too big for the Mac Pro (above 1080p) converted while they play, to the
-tallest picture the Mac Pro asks for (max=1080, 1440 or 2160; 1080 when it doesn't say).
+"""The Mac Studio's half of Shows: the films above 1080p that the Mac Pro can't play itself, or doesn't keep up with,
+converted while they play, to the tallest picture the Mac Pro asks for (max=1080, 1440 or 2160; 1080 when it doesn't
+say). The Mac Pro plays every film it can straight from Drive; what it finds, it tells here (/note, into the log).
 
 The Mac Pro asks /start with the film's Drive id, where to start, and its Google sign-in (Authorization header).
 This fetches the film from Drive, converts it with Apple's hardware video engine (ffmpeg, h264_videotoolbox: the
@@ -49,6 +50,12 @@ def size(asked):
 def log(words):
     with open(LOG, "a") as f:
         f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + words + "\n")
+
+
+def said(words):
+    """What the Mac Pro's app tells of itself (/note), fit for one line of the log: nothing that isn't printable,
+    and no more than 400 characters."""
+    return "".join(c if c.isprintable() else " " for c in words)[:400].strip()
 
 
 def stop(sid):
@@ -175,6 +182,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
         u = urlparse(self.path)
         if u.path == "/ping":
             return self.answer(200, json.dumps({"ok": True}))
+        if u.path == "/note":
+            # How films play on the Mac Pro, told by its app (Studio.tell), kept here where the app is built.
+            words = said((parse_qs(u.query).get("words") or [""])[0])
+            if words:
+                log("%s says: %s" % (self.client_address[0], words))
+            return self.answer(200, "{}")
         if u.path in ("/app/version", "/app/download"):
             log("%s asked for %s" % (self.client_address[0], u.path))
             name = "version.json" if u.path.endswith("version") else "app.zip"

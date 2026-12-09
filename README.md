@@ -18,22 +18,42 @@ shared with the Woodruff apps.
 
 ## Films above 1080p
 
-What the Mac Pro plays itself depends on its graphics card. With a card macOS decodes video on (H.264 and HEVC both,
-as `VTIsHardwareDecodeSupported` says), a film above 1080p plays straight from Drive; if that fails, or the card
-doesn't decode both, the app asks the Mac Studio's converter (`relay/relay.py`, port 8790), which fetches the film
-from Drive and converts it as it plays with Apple's hardware video engine (ffmpeg with VideoToolbox: decoding,
-resizing and encoding all on the media engine).
+The Mac Pro plays them itself, straight from Drive, at their full quality, whenever it can. It doesn't go by what the
+graphics card says of itself: each film is tried, and the Mac Pro is watched while it plays (`Sources/PlayRules.swift`
+has the rules, `Sources/Player.swift` does what they say).
 
-The converter makes the tallest picture the Mac Pro asks for: 1080p (16 Mbit/s), 1440p (26) or 2160p (45). The Mac
-Pro asks for its screen's own size. If it then drops more than a fifth of the frames for twenty seconds, it asks
-again a size down, from where the film is, and keeps to that size from then on (`maxHeight` in its settings;
-`defaults delete com.blakew316.macproshows maxHeight` lets it try the screen's size again). What it found and asked for is
-in `~/Library/Logs/Woodruff Watch.log` on the Mac Pro.
+A film goes to the Mac Studio's converter instead only when:
 
-Everything else plays straight from Drive. Set the converter up once on the Mac Studio: `./relay/install.sh` (runs at
-login, kept running; log in `~/Library/Logs/macproshows-relay.log`). After that a newer `relay.py` in this folder
+- macOS on the Mac Pro can't open the file, or can't decode its picture or its sound (an MKV; DTS or TrueHD sound);
+- its picture is Dolby Vision with no ordinary picture under it, which the Mac Pro shows in the wrong colours;
+- it's HDR and the Mac Pro's macOS is older than 10.15, which shows HDR washed out;
+- the Mac Pro doesn't keep up with it: under four fifths of the film's frames reach the screen for half a minute of
+  steady playing. That film comes from the Mac Studio from then on, and after a second film of the same kind
+  (say "HEVC 2160p HDR") goes the same way, so does the whole kind.
+
+What the Mac Pro learned is kept for the Mac as it is (`learned` in its settings): a new graphics card, processor or
+macOS is tried afresh. `defaults delete com.blakew316.macproshows learned` forgets it by hand. View > Play Through the
+Mac Studio switches the film that's open either way and keeps the pick for that film: picked for the Mac Pro, it
+stays there however it goes. `defaults write com.blakew316.macproshows direct4K -bool NO` sends every film above 1080p
+to the Mac Studio, as it was.
+
+The converter (`relay/relay.py`, port 8790) fetches the film from Drive and converts it as it plays with Apple's
+hardware video engine (ffmpeg with VideoToolbox: decoding, resizing and encoding all on the media engine). It makes
+the tallest picture the Mac Pro asks for: 1080p (16 Mbit/s), 1440p (26) or 2160p (45). The Mac Pro asks for its
+screen's own size. If it then drops more than a fifth of the frames for twenty seconds, it asks again a size down,
+from where the film is, and keeps to that size from then on (`maxHeight` in its settings;
+`defaults delete com.blakew316.macproshows maxHeight` lets it try the screen's size again). When the Mac Studio doesn't
+answer, a film the Mac Pro can play at all plays there after all.
+
+How each film above 1080p played (what its file holds, how many of its frames a second reached the screen, and why
+one went to the Mac Studio) is in `~/Library/Logs/Woodruff Watch.log` on the Mac Pro, and the app tells the same to
+the converter (`/note`), which keeps it in its own log on the Mac Studio: nobody has to sit at the Mac Pro to know.
+As it starts, the app says there what the Mac Pro is: its macOS, processor and graphics card.
+
+Everything else plays straight from Drive too. Set the converter up once on the Mac Studio: `./relay/install.sh` (runs
+at login, kept running; log in `~/Library/Logs/macproshows-relay.log`). After that a newer `relay.py` in this folder
 takes over by itself, once nobody is watching; a converter started before it could do that is started again the same
-way by `publish.sh`, with each build (`relay/renew.py`). The Mac Studio has to be on for converted films.
+way by `publish.sh`, with each build (`relay/renew.py`). The Mac Studio has to be on for converted films only.
 
 ## The iPhone remote
 

@@ -1,21 +1,91 @@
 import AppKit
 import AVKit
+import Metal
 import VideoToolbox
 
-/// What this Mac can play, and how big a picture is worth asking the Mac Studio for. The Mac Pro's graphics card
-/// decides most of it: with a card macOS decodes video on (H.264 and HEVC), films above 1080p play straight from
-/// Drive; otherwise the Mac Studio converts them, to the tallest picture this Mac's screen shows and this Mac keeps
-/// up with (it starts at the screen's size and steps down by itself if frames are dropped: `PlayerWindow.keep`).
+/// What this Mac plays itself, what it has learned of itself, and how big a picture is worth asking the Mac Studio
+/// for. A film above 1080p plays straight from Drive, at its full quality, whenever this Mac can (PlayRules): it's
+/// tried, and this Mac is watched while it plays. Only a film it can't play, or doesn't keep up with, comes as the Mac
+/// Studio's conversion, at the tallest picture this Mac's screen shows and this Mac keeps up with (it starts at the
+/// screen's size and steps down by itself if frames are dropped: `PlayerWindow.watchFrames`).
 enum Picture {
     static let h264 = VTIsHardwareDecodeSupported(kCMVideoCodecType_H264)
     static let hevc = VTIsHardwareDecodeSupported(kCMVideoCodecType_HEVC)
     private static let sizes = [1080, 1440, 2160]
 
-    /// Films above 1080p play straight from Drive: the graphics card decodes both kinds of video they come in.
-    /// (`defaults write … direct4K -bool` says otherwise, either way.)
+    /// Films above 1080p are tried straight from Drive. (`defaults write com.blakew316.macproshows direct4K -bool NO`
+    /// asks the Mac Studio for every one of them instead.)
     static var direct4K: Bool {
         if UserDefaults.standard.object(forKey: "direct4K") != nil { return UserDefaults.standard.bool(forKey: "direct4K") }
-        return h264 && hevc
+        return true
+    }
+
+    /// This Mac: its macOS, processor and graphics card, and whether macOS decodes video on the card. What it learned
+    /// of itself is kept for this Mac as it is now (`learned`): a new card, processor or macOS is tried afresh.
+    static let machine: String = {
+        var size = 0
+        sysctlbyname("machdep.cpu.brand_string", nil, &size, nil, 0)
+        var chars = [CChar](repeating: 0, count: max(size, 1) + 1)
+        sysctlbyname("machdep.cpu.brand_string", &chars, &size, nil, 0)
+        let processor = String(cString: chars).trimmingCharacters(in: .whitespaces)
+        let v = ProcessInfo.processInfo.operatingSystemVersion
+        let card = MTLCreateSystemDefaultDevice()?.name ?? "no Metal graphics card"
+        return "macOS \(v.majorVersion).\(v.minorVersion).\(v.patchVersion), \(processor) (\(ProcessInfo.processInfo.activeProcessorCount) threads), \(card); "
+            + "video decoded on the card: H.264 \(h264 ? "yes" : "no"), HEVC \(hevc ? "yes" : "no")"
+    }()
+
+    /// What this Mac has learned of itself: the films and kinds of film it didn't keep up with, and the family's
+    /// picks in the menu.
+    static var learned: PlayRules.Learned {
+        get { return PlayRules.Learned.from(UserDefaults.standard.dictionary(forKey: "learned"), machine: machine) }
+        set { UserDefaults.standard.set(newValue.stored, forKey: "learned") }
+    }
+
+    /// As the app starts: what was learned on this Mac as it was (another card, processor or macOS) is forgotten,
+    /// the size it stepped down to with it, and the Mac Studio's log is told what this Mac is.
+    static func settle() {
+        if UserDefaults.standard.dictionary(forKey: "learned")?["machine"] as? String != machine {
+            UserDefaults.standard.removeObject(forKey: "maxHeight")
+            learned = PlayRules.Learned.from(nil, machine: machine)
+        }
+        Log.tell("started on \(machine); screen \(screen) tall")
+    }
+
+    /// The file's track behind one of a playing film's (none while its file isn't read yet).
+    static func assetTrack(_ t: AVPlayerItemTrack) -> AVAssetTrack? { return t.assetTrack }
+
+    /// What [item]'s file holds, read off its tracks once it's ready to play.
+    static func film(_ item: AVPlayerItem) -> PlayRules.Film {
+        var f = PlayRules.Film()
+        var sound = false, soundDecodes = false
+        for t in item.tracks {
+            guard let a = assetTrack(t) else { continue }
+            if a.mediaType == .audio {
+                sound = true
+                if a.isDecodable { soundDecodes = true }
+            }
+            guard a.mediaType == .video, f.codec.isEmpty, let first = a.formatDescriptions.first else { continue }
+            let d = first as! CMFormatDescription
+            let code = CMFormatDescriptionGetMediaSubType(d)
+            f.codec = String(bytes: [24, 16, 8, 0].map { UInt8((code >> $0) & 0xff) }, encoding: .ascii) ?? ""
+            let size = a.naturalSize.applying(a.preferredTransform)
+            f.width = Int(abs(size.width).rounded())
+            f.height = Int(abs(size.height).rounded())
+            f.rate = Double(a.nominalFrameRate)
+            f.pictureDecodes = a.isDecodable
+            if let curve = CMFormatDescriptionGetExtension(d, extensionKey: kCMFormatDescriptionExtension_TransferFunction) as? String {
+                f.hdr = curve == (kCMFormatDescriptionTransferFunction_SMPTE_ST_2084_PQ as String)
+                    || curve == (kCMFormatDescriptionTransferFunction_ITU_R_2100_HLG as String)
+            }
+            // Dolby Vision says of itself whether an ordinary picture lies under it; one that says nothing has none.
+            var note: [UInt8]?
+            if let atoms = CMFormatDescriptionGetExtension(d, extensionKey: kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms) as? [String: Any] {
+                for key in ["dvcC", "dvvC"] { if let bytes = atoms[key] as? Data { note = [UInt8](bytes) } }
+            }
+            f.dolbyOnly = note.map { PlayRules.dolbyOnly($0) } ?? ["dvh1", "dvhe"].contains(f.codec)
+        }
+        f.soundDecodes = !sound || soundDecodes
+        return f
     }
 
     /// The tallest screen's height in pixels.
@@ -56,17 +126,31 @@ final class PlayerWindow: NSWindowController, NSWindowDelegate {
     private var lastPos: Double
     private var reopens = 0
     private var placed = false
-    /// Bigger than 1080p. Played straight from Drive when this Mac's graphics card decodes it (`Picture.direct4K`),
-    /// else as the Mac Studio's conversion, which begins at [offset] seconds into the film.
+    /// Bigger than 1080p. Played straight from Drive, at its full quality, whenever this Mac can (PlayRules); else as
+    /// the Mac Studio's conversion, which begins at [offset] seconds into the film.
     private let big: Bool
-    /// Asked of the Mac Studio (a big film this Mac can't decode itself, or one it tried and couldn't play).
+    /// Asked of the Mac Studio, and why (said when the Mac Studio doesn't answer).
     private var useStudio: Bool
+    private var studioWhy = ""
+    /// This Mac plays it, only not as well as the Mac Studio's conversion would look (it didn't keep up, its colours
+    /// come out wrong, or the family picked the Mac Studio): when the Mac Studio doesn't answer, it plays here.
+    private var playsHere = false
+    /// The Mac Studio was asked for this film and didn't answer: it isn't asked again while this window is open.
+    private var studioGone = false
     private var viaStudio = false
     /// How tall a picture the Mac Studio was asked for, and how it's going: frames dropped as last counted, and how
     /// many looks in a row dropped too many.
     private var asked = 0
     private var droppedSeen = 0
     private var slowLooks = 0
+    /// Straight from Drive: what the file holds (read once it opens), whether this Mac keeps up with it, when it last
+    /// started or was moved (a look just after says nothing of this Mac), whether it has played here at all, and
+    /// whether the log was told how it's going.
+    private var film: PlayRules.Film?
+    private var keepsUp = PlayRules.KeepsUp()
+    private var settled = Date()
+    private var played = false
+    private var toldHow = false
     /// The window is closing or closed: nothing is opened again from here on.
     private var closed = false
     private var offset = 0.0
@@ -79,7 +163,17 @@ final class PlayerWindow: NSWindowController, NSWindowDelegate {
         self.file = file; self.name = name; self.titleID = titleID; lastPos = from
         let v = Library.shared.video(file)
         big = v.big
-        useStudio = v.big && !Picture.direct4K
+        let learned = Picture.learned
+        if v.big && !Picture.direct4K {
+            useStudio = true
+            studioWhy = "films above 1080p are set to come from the Mac Studio"
+        } else if v.big && learned.viaStudio(file) {
+            useStudio = true
+            playsHere = true
+            studioWhy = learned.films[file] == "studio" ? "it was picked in the menu" : "this Mac didn't keep up with it"
+        } else {
+            useStudio = false
+        }
         durationMs = v.durationMs
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 720),
                          styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
@@ -108,12 +202,15 @@ final class PlayerWindow: NSWindowController, NSWindowDelegate {
     private func open(at seconds: Double) {
         guard !closed else { return }
         placed = false
+        settled = Date()
         Google.token { [weak self] t in
             guard let self = self, !self.closed else { return }
             guard case .success(let token) = t else { self.fail("Not signed in to Google. Close this and sign in again."); return }
             if self.useStudio { self.openViaStudio(at: seconds, token: token); return }
             self.viaStudio = false
             self.offset = 0
+            self.film = nil
+            self.keepsUp = PlayRules.KeepsUp()
             let asset = AVURLAsset(url: Drive.mediaURL(self.file), options: ["AVURLAssetHTTPHeaderFieldsKey": ["Authorization": "Bearer \(token)"]])
             let item = AVPlayerItem(asset: asset)
             self.statusWatch = item.observe(\.status) { [weak self] item, _ in
@@ -124,14 +221,12 @@ final class PlayerWindow: NSWindowController, NSWindowDelegate {
         }
     }
 
-    /// A film above 1080p: the Mac Studio fetches it, converts it to 1080p with its video engine, and hands it on.
+    /// A film this Mac can't play itself, or doesn't keep up with: the Mac Studio fetches it, converts it with its
+    /// video engine to the size this Mac asks for, and hands it on.
     private func openViaStudio(at seconds: Double, token: String) {
         Studio.find { [weak self] host in
             guard let self = self, !self.closed else { return }
-            guard let host = host else {
-                self.fail("This film is bigger than 1080p, too much for this Mac to play itself, and the Mac Studio, which converts it, didn't answer. Make sure it's on, then try again.")
-                return
-            }
+            guard let host = host else { self.studioFailed("didn't answer", at: seconds); return }
             self.openViaStudio(at: seconds, token: token, host: host)
         }
     }
@@ -142,7 +237,7 @@ final class PlayerWindow: NSWindowController, NSWindowDelegate {
         asked = tall
         droppedSeen = 0
         slowLooks = 0
-        Log.note("asking the Mac Studio for \(name) at up to \(tall)p (\(Picture.words))")
+        Log.tell("asking the Mac Studio for \(name) at up to \(tall)p: \(studioWhy) (\(Picture.words))")
         var r = URLRequest(url: URL(string: "\(base)/start?id=\(file)&from=\(Int(seconds))&max=\(tall)")!)
         r.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         r.timeoutInterval = 75
@@ -152,7 +247,9 @@ final class PlayerWindow: NSWindowController, NSWindowDelegate {
                 let j = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? nil
                 guard (resp as? HTTPURLResponse)?.statusCode == 200, let path = j?["playlist"] as? String, let url = URL(string: base + path) else {
                     let why = (j?["error"] as? String) ?? err?.localizedDescription ?? "it didn't answer"
-                    self.fail("This film is bigger than 1080p, too much for this Mac to play itself, and the Mac Studio couldn't convert it (\(why)). Make sure the Mac Studio is on, then try again.")
+                    // No answer at all: it may have moved or gone off, so it's looked for again next time.
+                    if resp == nil { Studio.forget() }
+                    self.studioFailed("couldn't convert it (\(why))", at: seconds)
                     return
                 }
                 self.viaStudio = true
@@ -167,31 +264,88 @@ final class PlayerWindow: NSWindowController, NSWindowDelegate {
         }.resume()
     }
 
+    /// The Mac Studio [why] (it "didn't answer", "couldn't convert it (…)"). A film this Mac plays, only not as
+    /// well, plays here after all: that beats nothing while the Mac Studio is off. One it can't play says so.
+    private func studioFailed(_ why: String, at seconds: Double) {
+        studioGone = true
+        if playsHere {
+            Log.tell("the Mac Studio \(why) for \(name): playing it here after all")
+            useStudio = false
+            open(at: seconds)
+            return
+        }
+        fail("This Mac can't play this film itself (\(studioWhy)), and the Mac Studio, which converts it, \(why). Make sure the Mac Studio is on, then try again.")
+    }
+
+    /// A big film has opened straight from Drive: what its file holds decides whether it stays here (PlayRules.way).
+    /// False when it went to the Mac Studio instead, or can't be played at all.
+    private func staysHere(_ item: AVPlayerItem, from seconds: Double) -> Bool {
+        let f = Picture.film(item)
+        film = f
+        let watchable = f.pictureDecodes && f.soundDecodes
+        if studioGone {
+            // The Mac Studio was asked and didn't answer: here, as long as there's a picture and sound to be had.
+            if watchable { return true }
+            player.pause()
+            fail("This Mac can't play this film itself (\(studioWhy)), and the Mac Studio, which converts it, didn't answer. Make sure the Mac Studio is on, then try again.")
+            return false
+        }
+        let learned = Picture.learned
+        let v = ProcessInfo.processInfo.operatingSystemVersion
+        let way = PlayRules.way(f, major: v.majorVersion, minor: v.minorVersion, slow: learned.slowKinds, chosen: learned.chosenDirect(file))
+        guard case .studio(let why) = way else {
+            Log.tell("playing \(name) straight from Drive: \(f.words)")
+            return true
+        }
+        Log.tell("\(name) (\(f.words)) goes through the Mac Studio: \(why)")
+        studioWhy = why
+        playsHere = watchable
+        useStudio = true
+        player.pause()
+        open(at: seconds)
+        return false
+    }
+
     private func changed(_ item: AVPlayerItem, from seconds: Double) {
         guard item === player.currentItem else { return }
         switch item.status {
         case .readyToPlay:
+            settled = Date()
+            if big, !viaStudio, film == nil, !staysHere(item, from: seconds) { return }
             if !placed, seconds > 5 {
                 placed = true
                 player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600), toleranceBefore: CMTime(seconds: 2, preferredTimescale: 600), toleranceAfter: CMTime(seconds: 2, preferredTimescale: 600))
             }
             placed = true
         case .failed:
-            // The hour's sign-in ran out, or the connection dropped: opened again where it was, a few times.
             let now = player.currentTime().seconds
             let at = now.isFinite && now > 1 ? offset + now : lastPos
-            if big && !useStudio {
-                // Straight from Drive didn't play here after all: the Mac Studio's conversion instead.
-                Log.note("\(name) didn't play straight from Drive (\(item.error?.localizedDescription ?? "no reason given")); asking the Mac Studio")
+            let e = item.error as NSError?
+            let words = e?.localizedDescription ?? "no reason given"
+            let here = big && !useStudio && !studioGone
+            if here && !played && (reopens >= 1 || PlayRules.cantOpen(domain: e?.domain ?? "", code: e?.code ?? 0)) {
+                // It never played here: macOS can't open it (an MKV, say), or it failed twice running.
+                Log.tell("\(name) didn't open straight from Drive (\(words)): asking the Mac Studio")
+                studioWhy = "macOS here couldn't open it (\(words))"
+                playsHere = false
                 useStudio = true
+                reopens = 0
                 open(at: at)
             } else if reopens < 4 {
+                // The hour's sign-in ran out, or the connection dropped: opened again where it was, a few times.
+                // (A big film that had been playing here went to the Mac Studio at this point, an hour in.)
                 reopens += 1
                 Google.dropToken()
                 DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.open(at: at) }
+            } else if here {
+                Log.tell("\(name) kept stopping straight from Drive (\(words)): asking the Mac Studio")
+                studioWhy = "it kept stopping here (\(words))"
+                playsHere = false
+                useStudio = true
+                reopens = 0
+                open(at: at)
             } else {
-                let why = item.error?.localizedDescription ?? "it couldn't be played"
-                fail("This video can't be played here (\(why)). Films in MKV, or with DTS or TrueHD sound, need a newer player.")
+                fail("This video can't be played here (\(words)). Films in MKV, or with DTS or TrueHD sound, need a newer player.")
             }
         default: break
         }
@@ -204,8 +358,12 @@ final class PlayerWindow: NSWindowController, NSWindowDelegate {
         guard pos.isFinite, pos > 0 else { return }
         lastPos = pos
         Progress.save(file, pos: pos, dur: dur, titleID: titleID, label: name)
-        if player.rate > 0 { reopens = 0 }
+        if player.rate > 0 {
+            reopens = 0
+            if !viaStudio, Date().timeIntervalSince(settled) >= 8 { played = true }
+        }
         watchFrames(item, at: pos)
+        watchHere(item, at: pos)
     }
 
     /// The Mac Studio's conversion, looked at every ten seconds: when this Mac drops more than a fifth of the frames
@@ -218,8 +376,36 @@ final class PlayerWindow: NSWindowController, NSWindowDelegate {
         droppedSeen = total
         slowLooks = dropped > 48 ? slowLooks + 1 : 0
         guard slowLooks >= 2, Picture.stepDown(from: asked) else { return }
-        Log.note("\(name) at \(asked)p dropped \(dropped) frames in ten seconds, twice: down to \(Picture.tallest)p from now on")
+        Log.tell("\(name) at \(asked)p dropped \(dropped) frames in ten seconds, twice: down to \(Picture.tallest)p from now on")
         slowLooks = 0
+        player.pause()
+        open(at: pos)
+    }
+
+    /// A big film playing straight from Drive, looked at every ten seconds: how many of its frames a second reach
+    /// the screen. Under four fifths of them three looks running, while it plays steadily, and this Mac doesn't keep
+    /// up with it (PlayRules.KeepsUp): the Mac Studio converts it from where it is, and it's remembered for the film,
+    /// and for its kind once a second film of the kind goes the same way. Not when the family picked "here" for it.
+    private func watchHere(_ item: AVPlayerItem, at pos: Double) {
+        guard big, !viaStudio, !closed, let film = film else { return }
+        let shown = Double(item.tracks.first(where: { $0.isEnabled && Picture.assetTrack($0)?.mediaType == .video })?.currentVideoFrameRate ?? 0)
+        let since = Date().timeIntervalSince(settled)
+        let steady = player.rate == 1 && player.timeControlStatus == .playing && since >= 15
+            && window?.occlusionState.contains(.visible) == true
+        let slow = keepsUp.look(shown: shown, rate: film.rate, steady: steady)
+        if steady, !toldHow, since >= 60 {
+            toldHow = true
+            Log.tell(shown > 0 ? "\(name) (\(film.kind)) shows \(Int(shown.rounded())) of its \(Int(film.rate.rounded())) frames a second here"
+                               : "\(name) (\(film.kind)): this macOS doesn't count the frames it shows, so whether it keeps up isn't known")
+        }
+        guard slow, !studioGone, !Picture.learned.chosenDirect(file) else { return }
+        var learned = Picture.learned
+        learned.noteSlow(film: file, kind: film.kind)
+        Picture.learned = learned
+        Log.tell("\(name) (\(film.kind)) didn't keep up here: \(Int(shown.rounded())) of its \(Int(film.rate.rounded())) frames a second for half a minute. The Mac Studio converts it from here.")
+        studioWhy = "this Mac didn't keep up with it"
+        playsHere = true
+        useStudio = true
         player.pause()
         open(at: pos)
     }
@@ -238,6 +424,36 @@ final class PlayerWindow: NSWindowController, NSWindowDelegate {
         a.messageText = "Can't Play \(name)"
         a.informativeText = words
         a.beginSheetModal(for: w) { [weak self] _ in self?.close() }
+    }
+
+    // MARK: The menu's "Play Through the Mac Studio" (main.swift)
+
+    /// A film above 1080p: it can come either way.
+    var eitherWay: Bool { return big && !closed }
+    /// It's the Mac Studio's conversion now, or about to be.
+    var throughStudio: Bool { return useStudio }
+
+    /// The family picks the other way for this film, from where it is. It's kept for the film (PlayRules.Learned):
+    /// picked for here, it stays here however it goes; picked for the Mac Studio, it's asked for from its start.
+    func switchWay() {
+        guard eitherWay else { return }
+        let pos = position
+        var learned = Picture.learned
+        learned.choose(film: file, studio: !useStudio)
+        Picture.learned = learned
+        Log.tell("\(name): picked in the menu to play \(useStudio ? "straight from Drive" : "through the Mac Studio")")
+        if useStudio {
+            useStudio = false
+        } else {
+            useStudio = true
+            studioWhy = "it was picked in the menu"
+            playsHere = film.map { $0.pictureDecodes && $0.soundDecodes } ?? true
+        }
+        studioGone = false
+        reopens = 0
+        player.pause()
+        if pos.isFinite, pos > 0 { lastPos = pos }
+        open(at: lastPos)
     }
 
     // MARK: For the phone remote (Remote.swift)
@@ -262,7 +478,9 @@ final class PlayerWindow: NSWindowController, NSWindowDelegate {
         set { player.volume = Float(max(0, min(100, newValue))) / 100 }
     }
 
-    func togglePlay() { if player.rate > 0 { player.pause() } else { player.play() } }
+    func togglePlay() {
+        if player.rate > 0 { player.pause() } else { settled = Date(); player.play() }
+    }
 
     /// To [target] seconds into the film. The Mac Studio's conversion only reaches so far: past it (or before where
     /// it began), it's started again from there.
@@ -278,6 +496,7 @@ final class PlayerWindow: NSWindowController, NSWindowDelegate {
                 return
             }
         }
+        settled = Date()
         player.seek(to: CMTime(seconds: local, preferredTimescale: 600), toleranceBefore: CMTime(seconds: 1, preferredTimescale: 600), toleranceAfter: CMTime(seconds: 1, preferredTimescale: 600))
     }
 

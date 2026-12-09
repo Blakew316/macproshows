@@ -29,10 +29,24 @@ enum Studio {
 
     /// Asked for again next time (it moved, or was off).
     static func forget() { found = nil }
+
+    /// [words] into the Mac Studio's own log (relay.py's /note; ~/Library/Logs/macproshows-relay.log there), so how
+    /// films play on this Mac can be read where the app is built: nobody has to sit at the Mac Pro. Sent and
+    /// forgotten: a Mac Studio that's off, or an older converter that doesn't know /note, changes nothing here.
+    static func tell(_ words: String) {
+        find { host in
+            guard let host = host, var c = URLComponents(string: "http://\(host):8790/note") else { return }
+            c.queryItems = [URLQueryItem(name: "words", value: String(words.prefix(400)))]
+            guard let url = c.url else { return }
+            var r = URLRequest(url: url)
+            r.timeoutInterval = 5
+            URLSession.shared.dataTask(with: r).resume()
+        }
+    }
 }
 
-/// What the app did that's worth knowing later (updates, the Mac Studio not answering), in
-/// ~/Library/Logs/Woodruff Watch.log on this Mac.
+/// What the app did that's worth knowing later (updates, the Mac Studio not answering, how films above 1080p played),
+/// in ~/Library/Logs/Woodruff Watch.log on this Mac.
 enum Log {
     private static let url: URL = {
         let d = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0].appendingPathComponent("Logs")
@@ -49,5 +63,11 @@ enum Log {
             if let h = try? FileHandle(forWritingTo: url) { h.seekToEndOfFile(); h.write(Data(line.utf8)); h.closeFile() }
             else { try? line.write(to: url, atomically: true, encoding: .utf8) }
         }
+    }
+
+    /// Noted here, and told to the Mac Studio's log too (how a film played: `Studio.tell`).
+    static func tell(_ words: String) {
+        note(words)
+        Studio.tell("build \(Updater.current): \(words)")
     }
 }
