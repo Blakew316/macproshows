@@ -213,9 +213,11 @@ class Record(MeetingCase):
         mac = self.mac()
         mac.state(build=82, asleep=False, locked=False, screens=["SNY 1920\u00d71080 60 Hz"])
         mac.state(build=82, asleep=False, locked=False, screens=["SNY 1920\u00d71080 60 Hz"], pos=12)
-        mac.state(build=82, asleep=True, locked=True, screens=[])
+        mac.state(build=82, asleep=True, locked=True, screens=[], womp=True)
+        mac.state(build=82, asleep=True, locked=True, screens=[], womp=False)
         self.assertEqual(self.said(), ["the Mac Pro says: build 82, display lit, unlocked, sees SNY 1920\u00d71080 60 Hz",
-                                       "the Mac Pro says: build 82, display dark, locked, sees no screen"])
+                                       "the Mac Pro says: build 82, display dark, locked, sees no screen, wakes for the network",
+                                       "the Mac Pro says: build 82, display dark, locked, sees no screen, doesn't wake for the network"])
 
     def test_an_older_app_that_says_nothing_of_its_screens_has_that_said(self):
         mac = self.mac()

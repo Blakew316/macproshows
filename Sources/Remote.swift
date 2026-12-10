@@ -366,7 +366,9 @@ enum Remote {
         case "displaySleep": Power.displaySleep()
         case "displayWake":
             Power.wake()
-            Display.show(note: Log.note) { sendState(force: true) }
+            // (Told to the Mac Studio's log too: when a screen shows nothing, that's where it's read. Nobody logs
+            // in here to look.)
+            Display.show(note: { Log.tell($0) }) { sendState(force: true) }
         case "lock": Power.lock()
         case "stayAwake": Power.stayAwake = c["on"] as? Bool ?? false; sendState(force: true)
         case "permission": ControlLink.prompt()

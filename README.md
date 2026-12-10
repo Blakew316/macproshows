@@ -131,7 +131,13 @@ pages and the library's search: Mac (the trackpad), Watch, Commands and Settings
   was switched off and on and came back showing nothing: the Mac Pro looks again at what's plugged into it, as
   Detect Displays in System Preferences does, and a television it saw all along is set to another mode for a
   moment and back, which starts the picture afresh as pulling the cable out and in does (`Sources/Display.swift`).
-  The button says so when the Mac Pro sees no screen at all, and the Mac Pro's sheet says which it sees. A
+  The button says so when the Mac Pro sees no screen at all, and the Mac Pro's sheet says which it sees. Looking
+  again while awake doesn't always find a television (on 10 December 2026 the Mac Pro, awake and unlocked, went on
+  saying it saw none), so the button then offers to put the Mac Pro to sleep and wake it, which has its graphics
+  card find what's plugged in from nothing: the Mac Studio wakes it over the home network, and it's offered only
+  to a Mac Pro that says it wakes for that (`DisplayNap` in `remote-ios/Sources/DisplayWake.swift`). What the Mac
+  Pro says of its display, what was asked of it and what its own look saw are in the Mac Studio's
+  `~/Library/Logs/macproshows-remote.log` and `macproshows-relay.log`: nobody logs in to the Mac Pro to find out. A
   Woodruff Watch from before this can only have its display put out and lit again, which brought no picture back.
 - The helper. The pointer and keys are worked by a small app inside Woodruff Watch, Woodruff Watch Control
   (`control/`). It needs macOS's Accessibility permission, given once on the Mac Pro (System Preferences, Security

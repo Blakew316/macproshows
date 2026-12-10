@@ -32,6 +32,12 @@ final class KeyboardModel: ObservableObject {
     @Published private(set) var waking = false
     /// The Mac Pro looked for its screens after the last tap and saw none: the button says so for a moment.
     @Published private(set) var noDisplay = false
+    /// It saw none, and can be put to sleep and woken so that it finds its screen afresh: that's being offered.
+    @Published var napOffered = false
+    /// It was put to sleep for that and didn't come back: it's asleep, and that's being said.
+    @Published var napStuck = false
+    private var nap: DisplayNap?
+    private var napTimer: Timer?
     weak var hub: Hub?
     /// The box it was put away for (Done), so it doesn't come straight back for the same one.
     private var putAwayFor: String?
@@ -196,9 +202,59 @@ final class KeyboardModel: ObservableObject {
             guard let self else { return }
             self.waking = false
             guard looks, DisplayWake.missed(screens: self.hub?.state.screens) else { return }
-            self.noDisplay = true
-            DispatchQueue.main.asyncAfter(deadline: .now() + DisplayWake.telling) { [weak self] in self?.noDisplay = false }
+            self.sayNoDisplay()
+            // It looked and sees none: what's left is to put it to sleep and wake it, if it can be woken from here.
+            if let hub = self.hub, hub.online, DisplayNap.offered(womp: hub.state.womp, screens: hub.state.screens) {
+                self.napOffered = true
+            }
         }
+    }
+
+    private func sayNoDisplay() {
+        noDisplay = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + DisplayWake.telling) { [weak self] in self?.noDisplay = false }
+    }
+
+    /// What's offered when the Mac Pro looked and sees no screen at all, once it's agreed to: the Mac Pro is put
+    /// to sleep and woken, and waking it finds what's plugged into it afresh (DisplayNap says what's done when).
+    /// The Mac Studio wakes it; then its display is lit and it looks. The button waits all the while. A Mac Pro
+    /// that doesn't come back is asleep, and that's said: a key on its own keyboard wakes it.
+    func napDisplay() {
+        guard !waking, nap == nil, let hub else { return }
+        waking = true
+        noDisplay = false
+        struck += 1
+        nap = DisplayNap()
+        let began = ProcessInfo.processInfo.systemUptime
+        // (The phone's own screen stays on meanwhile: were it to lock, nobody would call the Mac Pro back.)
+        UIApplication.shared.isIdleTimerDisabled = true
+        hub.send(["op": "sleep"])
+        napTimer?.invalidate()
+        napTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.napStep(since: began) }
+    }
+
+    private func napStep(since began: Double) {
+        guard let hub, var going = nap else { napEnded(); return }
+        let doing = going.next(at: ProcessInfo.processInfo.systemUptime - began, there: hub.online, screens: hub.state.screens)
+        nap = going
+        switch doing {
+        case .wait: break
+        case .call: hub.wake { _ in }
+        case .light:
+            hub.send(["op": "wake"])
+            DispatchQueue.main.asyncAfter(deadline: .now() + DisplayNap.lit) { [weak hub] in hub?.send(["op": "displayWake"]) }
+        case .found: napEnded()
+        case .missed: napEnded(); sayNoDisplay()
+        case .stuck: napEnded(); napStuck = true
+        }
+    }
+
+    private func napEnded() {
+        napTimer?.invalidate()
+        napTimer = nil
+        nap = nil
+        waking = false
+        UIApplication.shared.isIdleTimerDisabled = false
     }
 
     // MARK: The Mac Pro's password

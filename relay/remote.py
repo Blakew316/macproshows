@@ -103,7 +103,8 @@ def noted(c):
 
 
 def told(value):
-    """The Mac Pro's word of itself, for the log: "build 82, display lit, unlocked, sees SNY 1920×1080 60 Hz"."""
+    """The Mac Pro's word of itself, for the log: "build 82, display lit, unlocked, sees SNY 1920×1080 60 Hz, wakes
+    for the network"."""
     if not isinstance(value, dict):
         return ""
     words = []
@@ -120,6 +121,9 @@ def told(value):
         words.append("sees " + (", ".join(seen) if seen else "no screen"))
     elif words:
         words.append("doesn't say which screens it sees")
+    # (Whether the Mac Studio can wake it once it sleeps: the phone offers to sleep and wake it only then.)
+    if isinstance(value.get("womp"), bool):
+        words.append("wakes for the network" if value["womp"] else "doesn't wake for the network")
     # (One line of the log, whatever the screen calls itself.)
     return "".join(ch for ch in ", ".join(words) if ch.isprintable())
 
