@@ -379,6 +379,13 @@ final class PlayerWindow: NSWindowController, NSWindowDelegate {
                 let j = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? nil
                 guard (resp as? HTTPURLResponse)?.statusCode == 200, let path = j?["playlist"] as? String, let url = URL(string: base + path) else {
                     let why = (j?["error"] as? String) ?? err?.localizedDescription ?? "it didn't answer"
+                    // Google told the Mac Studio it won't send the film today: said as that. (Played here
+                    // instead, Google would only be asked once more, for the same answer.)
+                    if (j?["word"] as? String) == DrivePieces.Word.limit.rawValue {
+                        Log.tell("\(self.name): Google won't send it to the Mac Studio (\(why))")
+                        self.fail(PlayerWindow.limitWords)
+                        return
+                    }
                     self.studioFailed("couldn't convert it (\(why))", at: seconds)
                     return
                 }
@@ -527,7 +534,7 @@ final class PlayerWindow: NSWindowController, NSWindowDelegate {
         case .limit:
             player.pause()
             tellAsked()
-            fail("Google Drive won’t send this film right now (its daily limit). It usually clears within a day.")
+            fail(PlayerWindow.limitWords)
         case .signedOut:
             player.pause()
             fail("Not signed in to Google. Close this and sign in again.")
@@ -537,6 +544,9 @@ final class PlayerWindow: NSWindowController, NSWindowDelegate {
         case .busy, .refused, .offline: break
         }
     }
+
+    /// What the family reads when Google's daily allowance for the film is used up (the TVs' words).
+    static let limitWords = "Google Drive won’t send this film right now (its daily limit). It usually clears within a day."
 
     /// How much was asked of Google for this film since that was last said, into the log here and the Mac Studio's:
     /// what shows there that no request named more than a piece.
@@ -708,6 +718,21 @@ final class PlayerWindow: NSWindowController, NSWindowDelegate {
 
     @objc private func ended(_ n: Notification) {
         guard (n.object as? AVPlayerItem) === player.currentItem else { return }
+        guard viaStudio else { finished(); return }
+        // The Mac Studio's conversion ends where the film does, and also where Google stopped sending it the film:
+        // the Mac Studio is asked which. (Taken for the film's end, it closed with nothing said and lost its place.)
+        let at = position
+        Studio.why(file) { [weak self] word, said in
+            guard let self = self, !self.closed, !self.gaveUp else { return }
+            guard let word = word else { self.finished(); return }
+            Log.tell("\(self.name) stopped at \(PlayRules.clock(at)): Google stopped sending it to the Mac Studio (\(said))")
+            self.fail(word == .limit ? PlayerWindow.limitWords
+                                     : "The Mac Studio couldn’t go on converting this film (\(said)). Try again in a little while.")
+        }
+    }
+
+    /// The film played to its end: its place is forgotten, and its window closes.
+    private func finished() {
         Progress.forget(file)
         placed = false
         close()

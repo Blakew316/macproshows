@@ -50,6 +50,20 @@ enum Studio {
         }
     }
 
+    /// Why the Mac Studio's conversion of [file] stopped, when Google stopped sending it the film (relay.py's /why):
+    /// Google's word for it and what it said, on the main thread. nil when that isn't why (the film ended), or the
+    /// Mac Studio doesn't say within four seconds.
+    static func why(_ file: String, _ done: @escaping (DrivePieces.Word?, String) -> Void) {
+        guard let host = found, let url = URL(string: "http://\(host):8790/why?id=\(file)") else { done(nil, ""); return }
+        var r = URLRequest(url: url)
+        r.timeoutInterval = 4
+        session.dataTask(with: r) { data, _, _ in
+            let j = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? nil
+            let word = (j?["word"] as? String).flatMap { DrivePieces.Word(rawValue: $0) }
+            DispatchQueue.main.async { done(word, (j?["said"] as? String) ?? "") }
+        }.resume()
+    }
+
     /// Asked for again next time (it moved, or was off).
     static func forget() { found = nil }
 
