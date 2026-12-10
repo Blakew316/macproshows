@@ -151,8 +151,9 @@ enum Picture {
 }
 
 /// A film or episode, full screen, in Apple's player, straight from Google Drive. Where it got to is kept every ten
-/// seconds and as it closes. Google's sign-in lasts an hour: when the player is turned away part-way, it's opened
-/// again with a new one, at the same place.
+/// seconds and as it closes. Google's sign-in lasts an hour and is fixed in the film as it opens: the film gets a
+/// new one before that's up (`renew`), and one that stops by itself anyway is opened again at the same place
+/// (`broke`, `stand`).
 final class PlayerWindow: NSWindowController, NSWindowDelegate {
     var onClose: (() -> Void)?
     private let file: String, name: String, titleID: String
@@ -204,6 +205,22 @@ final class PlayerWindow: NSWindowController, NSWindowDelegate {
     private var toldHow = false
     /// The window is closing or closed: nothing is opened again from here on.
     private var closed = false
+    /// When Google stops taking the sign-in this copy of the film was opened with (straight from Drive only). Past
+    /// it, Google turns the player's next ask away, and the film stops.
+    private var signInEnds: Date?
+    /// A copy with a new sign-in is being made ready (`renew`), and when that's next tried after Google couldn't be
+    /// reached.
+    private var renewing = false
+    private var renewAfter = Date.distantPast
+    /// A look every five seconds whether the film moves or not (`stand`): the ten-second one stops when the film does.
+    private var standTimer: Timer?
+    /// Where it was at the last such look, and since when it hasn't moved while it should be playing.
+    private var stoodAt = -1.0
+    private var stillSince: Date?
+    /// It stopped by itself and is about to be opened again (`broke`): said once, opened once.
+    private var mending = false
+    /// The sound and the subtitles picked in the player, by name, kept for when the film is opened again.
+    private var picked: [String: String] = [:]
     private var offset = 0.0
     private let durationMs: Double?
 
@@ -239,6 +256,9 @@ final class PlayerWindow: NSWindowController, NSWindowDelegate {
         view.showsFullScreenToggleButton = true
         w.contentView = view
         ticker = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 10, preferredTimescale: 1), queue: .main) { [weak self] _ in self?.keep() }
+        let look = Timer(timeInterval: 5, repeats: true) { [weak self] _ in self?.stand() }
+        RunLoop.main.add(look, forMode: .common)
+        standTimer = look
         // (At once when the change is made on the main thread, a click on the player's own Play: the ten-second
         // look that the same click brings comes after it.)
         let moved: () -> Void = { [weak self] in
@@ -249,6 +269,8 @@ final class PlayerWindow: NSWindowController, NSWindowDelegate {
             player.observe(\.rate) { _, _ in moved() },
         ]
         NotificationCenter.default.addObserver(self, selector: #selector(ended), name: .AVPlayerItemDidPlayToEndTime, object: nil)
+        // (Its name written out, like CoreMedia's in `Core`: nothing new is asked of the system's libraries.)
+        NotificationCenter.default.addObserver(self, selector: #selector(cutShort), name: Notification.Name("AVPlayerItemFailedToPlayToEndTimeNotification"), object: nil)
         open(at: from)
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -259,15 +281,21 @@ final class PlayerWindow: NSWindowController, NSWindowDelegate {
         if window?.styleMask.contains(.fullScreen) == false { window?.toggleFullScreen(nil) }
     }
 
-    private func open(at seconds: Double) {
+    /// [paused]: put at its place and left paused (a skip in a paused film whose copy had to be opened again).
+    private func open(at seconds: Double, paused: Bool = false) {
         guard !closed, !gaveUp else { return }
         opening += 1
         let mine = opening
         placed = false
+        mending = false
+        renewing = false
+        stillSince = nil
         // Where it will be: until it's there, that's where it is (`position`).
         lastPos = seconds
         settled = Date()
-        Google.token { [weak self] t in
+        // A token with most of its hour left: it's fixed in the film as it opens. (Whatever the app last had was
+        // used, good for anything from an hour down to a minute: films stopped at any point in their first hour.)
+        Google.token(atLeast: 50 * 60) { [weak self] t in
             guard let self = self, !self.closed, mine == self.opening else { return }
             guard case .success(let token) = t else {
                 // Still signed in, and Google couldn't be reached just now (the hour's sign-in ran out as the
@@ -276,7 +304,7 @@ final class PlayerWindow: NSWindowController, NSWindowDelegate {
                     self.asks += 1
                     DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
                         guard let self = self, !self.closed, mine == self.opening else { return }
-                        self.open(at: seconds)
+                        self.open(at: seconds, paused: paused)
                     }
                     return
                 }
@@ -285,21 +313,82 @@ final class PlayerWindow: NSWindowController, NSWindowDelegate {
                 return
             }
             self.asks = 0
-            if self.useStudio { self.openViaStudio(at: seconds, token: token, mine: mine); return }
-            self.viaStudio = false
-            self.offset = 0
-            self.film = nil
-            self.keepsUp = PlayRules.KeepsUp(counted: Picture.countsFrames)
-            let asset = AVURLAsset(url: Drive.mediaURL(self.file), options: ["AVURLAssetHTTPHeaderFieldsKey": ["Authorization": "Bearer \(token)"]])
-            let item = AVPlayerItem(asset: asset)
-            self.statusWatch = item.observe(\.status) { [weak self] item, _ in
-                DispatchQueue.main.async {
-                    guard let self = self, mine == self.opening else { return }
-                    self.changed(item, from: seconds)
+            if self.useStudio {
+                self.signInEnds = nil
+                self.openViaStudio(at: seconds, token: token.text, mine: mine)
+                return
+            }
+            self.place(self.fromDrive(token.text), ends: token.ends, from: seconds, paused: paused, mine: mine)
+        }
+    }
+
+    /// The film's file at Drive, to be asked for with [token].
+    private func fromDrive(_ token: String) -> AVURLAsset {
+        return AVURLAsset(url: Drive.mediaURL(file), options: ["AVURLAssetHTTPHeaderFieldsKey": ["Authorization": "Bearer \(token)"]])
+    }
+
+    /// The film straight from Drive takes the player, [seconds] in. [ends]: when its sign-in does. [mine]: the open
+    /// this is for (`opening`).
+    private func place(_ asset: AVURLAsset, ends: Date, from seconds: Double, paused: Bool, mine: Int) {
+        viaStudio = false
+        offset = 0
+        film = nil
+        keepsUp = PlayRules.KeepsUp(counted: Picture.countsFrames)
+        // (A token that came with next to nothing left isn't renewed over and over: a film that stops on it is
+        // opened again by the look for one standing still.)
+        signInEnds = ends.timeIntervalSinceNow > 2 * PlayRules.renewBefore ? ends : nil
+        let item = AVPlayerItem(asset: asset)
+        statusWatch = item.observe(\.status) { [weak self] item, _ in
+            DispatchQueue.main.async {
+                guard let self = self, mine == self.opening else { return }
+                self.changed(item, from: seconds)
+            }
+        }
+        player.replaceCurrentItem(with: item)
+        if paused { player.pause() } else { player.play() }
+    }
+
+    /// A new sign-in for a film whose own is about to run out, or has: a second copy of the film is made ready with
+    /// it while the one that's open goes on as it is, then takes its place at wherever the film has got to. When
+    /// Google can't be reached just now nothing is lost: the film plays on, and it's tried again shortly.
+    private func renew() {
+        guard !renewing, Date() >= renewAfter else { return }
+        renewing = true
+        let mine = opening
+        Google.token(atLeast: 50 * 60) { [weak self] t in
+            guard let self = self else { return }
+            guard !self.closed, !self.gaveUp, mine == self.opening, !self.viaStudio, case .success(let token) = t else {
+                self.renewing = false
+                self.renewAfter = Date().addingTimeInterval(20)
+                return
+            }
+            let asset = self.fromDrive(token.text)
+            // What the file holds is read first, so the film that's open stops for as short a time as can be.
+            asset.loadValuesAsynchronously(forKeys: ["tracks", "duration"]) {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self = self else { return }
+                    self.renewing = false
+                    guard !self.closed, !self.gaveUp, mine == self.opening, self.placed, !self.viaStudio,
+                          let old = self.player.currentItem else { return }
+                    // The new copy couldn't be read just now: the one that's open is left as it is.
+                    guard asset.statusOfValue(forKey: "tracks", error: nil) == .loaded else {
+                        self.renewAfter = Date().addingTimeInterval(20)
+                        return
+                    }
+                    let now = self.player.currentTime().seconds
+                    let at = now.isFinite && now > 1 ? now : self.lastPos
+                    let over = (self.signInEnds?.timeIntervalSinceNow ?? 1) <= 0
+                    self.remember(old)
+                    Log.tell("\(self.name) at \(PlayRules.clock(at)): " + (over ? "its Google sign-in had run out: opened again there with a new one"
+                                                                               : "a new Google sign-in for it, before the old one ran out"))
+                    self.opening += 1
+                    self.placed = false
+                    self.stillSince = nil
+                    self.lastPos = at
+                    self.settled = Date()
+                    self.place(asset, ends: token.ends, from: at, paused: self.player.rate == 0, mine: self.opening)
                 }
             }
-            self.player.replaceCurrentItem(with: item)
-            self.player.play()
         }
     }
 
@@ -401,6 +490,7 @@ final class PlayerWindow: NSWindowController, NSWindowDelegate {
             settled = Date()
             if big, !viaStudio, film == nil, !staysHere(item, from: seconds) { return }
             guard !placed else { break }
+            if !viaStudio { choose(item) }
             guard seconds > 5 else { placed = true; break }
             // It's at its place once the player has moved there, or ten seconds on if the player never says so.
             // (Counted as there the moment it was asked, a skip or a menu pick in that second took its place for
@@ -415,41 +505,136 @@ final class PlayerWindow: NSWindowController, NSWindowDelegate {
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 10, execute: there)
         case .failed:
-            let now = player.currentTime().seconds
-            let at = now.isFinite && now > 1 ? offset + now : lastPos
             let e = item.error as NSError?
-            let words = e?.localizedDescription ?? "no reason given"
-            let here = big && !useStudio && !studioGone
-            if here && !played && (reopens >= 1 || PlayRules.cantOpen(domain: e?.domain ?? "", code: e?.code ?? 0)) {
-                // It never played here: macOS can't open it (an MKV, say), or it failed twice running.
-                Log.tell("\(name) didn't open straight from Drive (\(words)): asking the Mac Studio")
-                studioWhy = "macOS here couldn't open it (\(words))"
-                playsHere = false
-                useStudio = true
-                reopens = 0
-                open(at: at)
-            } else if reopens < 4 {
-                // The hour's sign-in ran out, or the connection dropped: opened again where it was, a few times.
-                // (A big film that had been playing here went to the Mac Studio at this point, an hour in.)
-                reopens += 1
-                Google.dropToken()
-                let mine = opening
-                DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
-                    // Not when something else opened it meanwhile (the menu, a skip).
-                    guard let self = self, mine == self.opening else { return }
-                    self.open(at: at)
-                }
-            } else if here {
-                Log.tell("\(name) kept stopping straight from Drive (\(words)): asking the Mac Studio")
-                studioWhy = "it kept stopping here (\(words))"
-                playsHere = false
-                useStudio = true
-                reopens = 0
-                open(at: at)
-            } else {
-                fail("This video can't be played here (\(words)). Films in MKV, or with DTS or TrueHD sound, need a newer player.")
-            }
+            broke(item, e, e?.localizedDescription ?? "no reason given")
         default: break
+        }
+    }
+
+    /// The film stopped by itself: the player failed, gave up part-way, or stood still ([words]; [e]: the player's
+    /// error, when it gave one). Opened again where it was with a new sign-in, a few times running; after that a film
+    /// above 1080p goes to the Mac Studio, and any other says it can't be played.
+    private func broke(_ item: AVPlayerItem, _ e: NSError?, _ words: String) {
+        guard !mending, !closed, !gaveUp, item === player.currentItem else { return }
+        let now = player.currentTime().seconds
+        // (Before it's at its place the player counts from the film's start: where it was going is where it is.)
+        let at = placed && now.isFinite && now > 1 ? offset + now : lastPos
+        let here = big && !useStudio && !studioGone
+        let logged = e.map { "\(words) [\($0.domain) \($0.code)]" } ?? words
+        if !viaStudio, item.status == .readyToPlay { remember(item) }
+        if here && !played && (reopens >= 1 || PlayRules.cantOpen(domain: e?.domain ?? "", code: e?.code ?? 0)) {
+            // It never played here: macOS can't open it (an MKV, say), or it failed twice running.
+            Log.tell("\(name) didn't open straight from Drive (\(logged)): asking the Mac Studio")
+            studioWhy = "macOS here couldn't open it (\(words))"
+            playsHere = false
+            useStudio = true
+            reopens = 0
+            open(at: at)
+        } else if reopens < 4 {
+            // The hour's sign-in ran out, or the connection dropped: opened again where it was, a few times.
+            // (A big film that had been playing here went to the Mac Studio at this point, an hour in.)
+            reopens += 1
+            mending = true
+            Log.tell("\(name) stopped at \(PlayRules.clock(at)) (\(logged)): opening it again there, try \(reopens) of 4")
+            Google.dropToken()
+            let mine = opening
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+                // Not when something else opened it meanwhile (the menu, a skip).
+                guard let self = self, mine == self.opening else { return }
+                self.open(at: at)
+            }
+        } else if here {
+            Log.tell("\(name) kept stopping straight from Drive (\(logged)): asking the Mac Studio")
+            studioWhy = "it kept stopping here (\(words))"
+            playsHere = false
+            useStudio = true
+            reopens = 0
+            open(at: at)
+        } else {
+            Log.tell("\(name) kept stopping (\(logged)): given up")
+            fail(played || viaStudio ? "It kept stopping (\(words)). Check the internet connection, then try again."
+                                     : "This video can't be played here (\(words)). Films in MKV, or with DTS or TrueHD sound, need a newer player.")
+        }
+    }
+
+    /// The player gave up on the film part-way (its line to Drive failed): it says so here, not by failing.
+    @objc private func cutShort(_ n: Notification) {
+        guard let item = n.object as? AVPlayerItem else { return }
+        let e = n.userInfo?["AVPlayerItemFailedToPlayToEndTimeErrorKey"] as? NSError
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self, item === self.player.currentItem else { return }
+            self.broke(item, e, "the player gave up part-way: \(e?.localizedDescription ?? "no reason given")")
+        }
+    }
+
+    /// Every five seconds, whether the film moves or not. Two things stopped a film for good: Google's sign-in,
+    /// which lasts an hour and is fixed in the film as it opens, and a player left waiting for data that never
+    /// comes. (Neither is the player failing, which was all that was looked for: the film stood still wherever its
+    /// sign-in ran out, and a skip inside it went nowhere.)
+    private func stand() {
+        guard !closed, !gaveUp, !mending, placed, let item = player.currentItem, item.status == .readyToPlay else {
+            stillSince = nil
+            return
+        }
+        let now = player.currentTime().seconds
+        let pos = offset + (now.isFinite ? now : 0)
+        let wants = player.rate > 0
+        if !wants || abs(pos - stoodAt) > 0.4 { stoodAt = pos; stillSince = nil } else if stillSince == nil { stillSince = Date() }
+        let still = stillSince.map { Date().timeIntervalSince($0) } ?? 0
+        let left = viaStudio ? nil : signInEnds?.timeIntervalSinceNow
+        switch PlayRules.stand(wants: wants, stillFor: still, signInLeft: left, viaStudio: viaStudio) {
+        case .fine: break
+        case .renew: renew()
+        case .reopen: broke(item, nil, "it stood still for \(PlayRules.whole(still)) seconds, \(said(item))")
+        }
+    }
+
+    /// What the player says of a film that stopped, for the log: whether it's waiting and why, the last thing that
+    /// went wrong on its line, and how its sign-in stood.
+    private func said(_ item: AVPlayerItem) -> String {
+        var parts: [String] = []
+        switch player.timeControlStatus {
+        case .waitingToPlayAtSpecifiedRate: parts.append("waiting" + (player.reasonForWaitingToPlay.map { " (\($0.rawValue))" } ?? ""))
+        case .paused: parts.append("stopped")
+        default: parts.append("playing")
+        }
+        if let e = item.errorLog()?.events.last {
+            parts.append("last error \(e.errorDomain) \(e.errorStatusCode)" + (e.errorComment.map { ": \($0)" } ?? ""))
+        }
+        if !viaStudio, let ends = signInEnds {
+            let left = ends.timeIntervalSinceNow
+            parts.append(left <= 0 ? "its sign-in had run out" : "its sign-in had \(PlayRules.whole(left / 60)) minutes left")
+        }
+        return parts.joined(separator: ", ")
+    }
+
+    /// Sound, and subtitles (their names written out, as above).
+    private static let choices = [AVMediaCharacteristic(rawValue: "AVMediaCharacteristicAudible"), AVMediaCharacteristic(rawValue: "AVMediaCharacteristicLegible")]
+
+    /// What [item]'s file offers to pick from for [c] (nil until the player has read it: never waited for here).
+    private func group(_ item: AVPlayerItem, _ c: AVMediaCharacteristic) -> AVMediaSelectionGroup? {
+        guard item.asset.statusOfValue(forKey: "availableMediaCharacteristicsWithMediaSelectionOptions", error: nil) == .loaded else { return nil }
+        return item.asset.mediaSelectionGroup(forMediaCharacteristic: c)
+    }
+
+    /// The sound and the subtitles picked in [item], by name (none: ""), for the copy that takes its place.
+    private func remember(_ item: AVPlayerItem) {
+        for c in PlayerWindow.choices {
+            guard let g = group(item, c) else { continue }
+            picked[c.rawValue] = item.currentMediaSelection.selectedMediaOption(in: g)?.displayName ?? ""
+        }
+    }
+
+    /// Picked again in a copy opened straight from Drive. (Left to the player, a film that gets a new sign-in each
+    /// hour would lose its subtitles each hour.)
+    private func choose(_ item: AVPlayerItem) {
+        for c in PlayerWindow.choices {
+            guard let want = picked[c.rawValue], let g = group(item, c) else { continue }
+            if want.isEmpty {
+                if g.allowsEmptySelection { item.select(nil, in: g) }
+            } else if let o = g.options.first(where: { $0.displayName == want }) {
+                item.select(o, in: g)
+            }
         }
     }
 
@@ -609,6 +794,16 @@ final class PlayerWindow: NSWindowController, NSWindowDelegate {
         // Still being opened or put at its place: opened at the new place instead. (A second skip while the Mac
         // Studio was asked counted from where the film had been, so two made one.)
         guard placed else { open(at: t); return }
+        // Straight from Drive on a sign-in that has run out, or standing still: a skip inside this copy would ask
+        // Google with the old sign-in and go nowhere. Opened again at the new place instead.
+        if !viaStudio {
+            let still = stillSince.map { Date().timeIntervalSince($0) } ?? 0
+            if PlayRules.skipReopens(signInLeft: signInEnds?.timeIntervalSinceNow, stillFor: still) {
+                if let item = player.currentItem, item.status == .readyToPlay { remember(item) }
+                open(at: t, paused: player.rate == 0)
+                return
+            }
+        }
         let local = t - offset
         if viaStudio {
             let reach = player.currentItem?.seekableTimeRanges.map { $0.timeRangeValue }.map { $0.start.seconds + $0.duration.seconds }.max() ?? 0
@@ -631,6 +826,8 @@ final class PlayerWindow: NSWindowController, NSWindowDelegate {
         player.pause()
         if let t = ticker { player.removeTimeObserver(t) }
         ticker = nil
+        standTimer?.invalidate()
+        standTimer = nil
         statusWatch = nil
         playingWatch = []
         NotificationCenter.default.removeObserver(self)

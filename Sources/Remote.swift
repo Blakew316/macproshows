@@ -341,6 +341,8 @@ enum Remote {
             sendState(force: true)
         case "mute": Volume.toggleMute(); sendState(force: true)
         case "sendLibrary": libraryChanged()
+        // (Not the phone's: asked from the Mac Studio, so a new build needn't wait for the next look.)
+        case "update": Updater.look(force: true)
         case "setText":
             Typing.set(c["text"] as? String ?? "")
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { sendState(force: true) }

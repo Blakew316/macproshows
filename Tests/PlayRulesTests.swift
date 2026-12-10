@@ -236,4 +236,53 @@ func playRulesTests() {
         check(!PlayRules.dolbyOnly([1, 0, 10]))
         check(!PlayRules.dolbyOnly([]))
     }
+
+    test("PlayRules: a film's sign-in is renewed before its hour is up, while it plays") {
+        // Plenty left: nothing.
+        equal(PlayRules.stand(wants: true, stillFor: 0, signInLeft: 3000, viaStudio: false), .fine)
+        equal(PlayRules.stand(wants: true, stillFor: 0, signInLeft: 240, viaStudio: false), .fine)
+        // Under four minutes left, or run out already.
+        equal(PlayRules.stand(wants: true, stillFor: 0, signInLeft: 239, viaStudio: false), .renew)
+        equal(PlayRules.stand(wants: true, stillFor: 0, signInLeft: -500, viaStudio: false), .renew)
+        // Paused: left alone, however long. It gets its new sign-in as it's played again.
+        equal(PlayRules.stand(wants: false, stillFor: 0, signInLeft: -500, viaStudio: false), .fine)
+        equal(PlayRules.stand(wants: false, stillFor: 900, signInLeft: 10, viaStudio: false), .fine)
+        // The Mac Studio's conversion has no sign-in fixed in it.
+        equal(PlayRules.stand(wants: true, stillFor: 0, signInLeft: nil, viaStudio: true), .fine)
+    }
+
+    test("PlayRules: a film that should be playing and stands still is opened again") {
+        equal(PlayRules.stand(wants: true, stillFor: 15, signInLeft: 3000, viaStudio: false), .fine)
+        equal(PlayRules.stand(wants: true, stillFor: 20, signInLeft: 3000, viaStudio: false), .reopen)
+        // The Mac Studio's conversion is waited for longer.
+        equal(PlayRules.stand(wants: true, stillFor: 45, signInLeft: nil, viaStudio: true), .fine)
+        equal(PlayRules.stand(wants: true, stillFor: 60, signInLeft: nil, viaStudio: true), .reopen)
+        // Still for a few seconds with its sign-in run out: a new sign-in first; still stuck after that, opened
+        // again the long way (which says so when Google can't be reached).
+        equal(PlayRules.stand(wants: true, stillFor: 10, signInLeft: -5, viaStudio: false), .renew)
+        equal(PlayRules.stand(wants: true, stillFor: 25, signInLeft: -5, viaStudio: false), .reopen)
+        // Paused and still: that's what paused is.
+        equal(PlayRules.stand(wants: false, stillFor: 3600, signInLeft: 3000, viaStudio: false), .fine)
+    }
+
+    test("PlayRules: a skip opens the film again when the copy that's open can't be moved in") {
+        check(!PlayRules.skipReopens(signInLeft: 3000, stillFor: 0))
+        check(!PlayRules.skipReopens(signInLeft: 60, stillFor: 5))
+        // Its sign-in has run out, or will before the skip is over.
+        check(PlayRules.skipReopens(signInLeft: 59, stillFor: 0))
+        check(PlayRules.skipReopens(signInLeft: -100, stillFor: 0))
+        // It has stood still a while: skipping inside it went nowhere.
+        check(PlayRules.skipReopens(signInLeft: 3000, stillFor: 8))
+        check(PlayRules.skipReopens(signInLeft: nil, stillFor: 30))
+        check(!PlayRules.skipReopens(signInLeft: nil, stillFor: 0))
+    }
+
+    test("PlayRules: where a film is, as the log says it") {
+        equal(PlayRules.clock(0), "0:00")
+        equal(PlayRules.clock(65), "1:05")
+        equal(PlayRules.clock(3060.9), "51:00")
+        equal(PlayRules.clock(3725), "1:02:05")
+        equal(PlayRules.clock(-4), "0:00")
+        equal(PlayRules.clock(.nan), "0:00")
+    }
 }

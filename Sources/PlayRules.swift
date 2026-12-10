@@ -164,6 +164,47 @@ enum PlayRules {
         return domain == "AVFoundationErrorDomain" && [-11828, -11833, -11821, -11849, -11853].contains(code)
     }
 
+    // MARK: A film that stops by itself
+
+    /// What the look every five seconds makes of a film that's open and at its place (PlayerWindow.stand).
+    enum Stand: Equatable {
+        case fine
+        /// Google's sign-in, fixed in the film as it opened, is about to run out or has: a new copy of the film
+        /// with a new one takes its place, where it is.
+        case renew
+        /// It should be playing and has stood still too long: opened again where it is.
+        case reopen
+    }
+
+    /// A sign-in with less than this left (seconds) is renewed while the film plays.
+    static let renewBefore = 240.0
+
+    /// [wants]: it's meant to be playing (nobody paused it). [stillFor]: how long it hasn't moved, in seconds.
+    /// [signInLeft]: how long the sign-in it was opened with lasts yet (nil: none is fixed in it, as with the Mac
+    /// Studio's conversion). A paused film is left alone: it gets its new sign-in as it's played again.
+    static func stand(wants: Bool, stillFor: Double, signInLeft: Double?, viaStudio: Bool) -> Stand {
+        guard wants else { return .fine }
+        // The Mac Studio's conversion may be waited for; a film straight from Drive that long has stopped.
+        if stillFor >= (viaStudio ? 60 : 20) { return .reopen }
+        if let left = signInLeft, left < renewBefore { return .renew }
+        return .fine
+    }
+
+    /// A skip in a film straight from Drive: true when the film is opened again at the new place rather than moved
+    /// inside the copy that's open, because that copy's sign-in has run out (or as good as) or it has stood still a
+    /// while. A skip inside it would ask Google with the old sign-in, and go nowhere.
+    static func skipReopens(signInLeft: Double?, stillFor: Double) -> Bool {
+        if let left = signInLeft, left < 60 { return true }
+        return stillFor >= 8
+    }
+
+    /// 3725 seconds as "1:02:05", 65 as "1:05".
+    static func clock(_ seconds: Double) -> String {
+        let s = seconds.isFinite && seconds > 0 ? Int(seconds) : 0
+        let two = { (n: Int) in n < 10 ? "0\(n)" : "\(n)" }
+        return s >= 3600 ? "\(s / 3600):\(two(s % 3600 / 60)):\(two(s % 60))" : "\(s / 60):\(two(s % 60))"
+    }
+
     /// Dolby Vision's own note in a film's file ("dvcC" or "dvvC"): whether it has no ordinary picture under it
     /// (profile 5, or no compatible picture named). Bytes: the version (2), then profile in the top 7 bits of the
     /// third, and the compatible picture in the top 4 bits of the fifth (0: none).

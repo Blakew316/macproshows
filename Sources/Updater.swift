@@ -7,8 +7,21 @@ import AppKit
 enum Updater {
     static var current: Int { return Int(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "") ?? 0 }
     private static var timer: Timer?
-    private static var working = false
+    /// When the look that's going began. One that began a quarter of an hour ago never came back, and the next
+    /// starts afresh. (Kept as yes or no, a look that never came back stopped every look after it until the app was
+    /// opened again: the Mac Pro asked for nothing after its first look.)
+    private static var began: Date?
+    private static var working: Bool { return began.map { Date().timeIntervalSince($0) < 15 * 60 } ?? false }
+    private static var lastLook = Date.distantPast
     static var busy: () -> Bool = { false }
+    /// Its own line, waiting behind nothing else the app asks for.
+    private static let session: URLSession = {
+        let c = URLSessionConfiguration.ephemeral
+        c.timeoutIntervalForRequest = 30
+        c.timeoutIntervalForResource = 10 * 60
+        c.requestCachePolicy = .reloadIgnoringLocalCacheData
+        return URLSession(configuration: c)
+    }()
 
     /// (`-updateZip <path>` reads another copy instead, for testing this route on a Mac whose iCloud Drive asks first.)
     static var cloudZip: URL {
@@ -19,8 +32,14 @@ enum Updater {
 
     static func start() {
         guard !Check.on else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { look() }
-        timer = Timer.scheduledTimer(withTimeInterval: 10 * 60, repeats: true) { _ in look() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+            look()
+            // And whenever the app is come back to (a minute apart at most): not the timer alone.
+            NotificationCenter.default.addObserver(forName: Notification.Name("NSApplicationDidBecomeActiveNotification"), object: nil, queue: .main) { _ in look() }
+        }
+        let t = Timer(timeInterval: 10 * 60, repeats: true) { _ in look() }
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
     }
 
     /// Where this app really is. Opened straight from a download, macOS runs it from a read-only copy elsewhere
@@ -36,14 +55,16 @@ enum Updater {
         return url.path
     }
 
-    static func look() {
-        guard !working else { return }
+    /// [force]: now, however lately it last looked (a film has just closed; the phone's side asked).
+    static func look(force: Bool = false) {
+        guard !Check.on, !working, force || Date().timeIntervalSince(lastLook) > 60 else { return }
+        lastLook = Date()
         let target = home
         guard FileManager.default.isWritableFile(atPath: (target as NSString).deletingLastPathComponent) else {
-            Log.note("can't update in place at \(target): move the app into Applications")
+            Log.tell("can't update in place at \(target): move the app into Applications")
             return
         }
-        working = true
+        began = Date()
         // The Mac Studio at home; else the Mac Studio from anywhere (Tailscale Funnel, behind the remote's key);
         // else iCloud Drive.
         func outside() {
@@ -62,7 +83,7 @@ enum Updater {
         }
     }
 
-    private static func finish() { DispatchQueue.main.async { working = false } }
+    private static func finish() { DispatchQueue.main.async { began = nil } }
 
     /// From the Mac Studio; [then] says whether that settled it (false: try iCloud Drive).
     private static func fetch(_ base: String, key: String? = nil, then: @escaping (Bool) -> Void) {
@@ -72,13 +93,13 @@ enum Updater {
             if let k = key { r.setValue(k, forHTTPHeaderField: "X-Remote-Key") }
             return r
         }
-        URLSession.shared.dataTask(with: ask("/version")) { data, resp, _ in
+        session.dataTask(with: ask("/version")) { data, resp, _ in
             guard (resp as? HTTPURLResponse)?.statusCode == 200,
                   let j = data.flatMap({ try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }) ?? nil,
                   let build = j["build"] as? Int else { Log.note("no version from \(base)"); then(false); return }
             guard build > current else { finish(); then(true); return }
             Log.note("build \(build) is ready at \(base); downloading")
-            URLSession.shared.downloadTask(with: ask("/download")) { file, resp, _ in
+            session.downloadTask(with: ask("/download")) { file, resp, _ in
                 guard (resp as? HTTPURLResponse)?.statusCode == 200, let file = file else { Log.note("the download failed"); then(false); return }
                 let ok = unpack(file, move: true, expect: build)
                 then(ok)
@@ -143,9 +164,9 @@ enum Updater {
 
     /// Puts [newApp] in this app's place once this one has quit, and opens it.
     private static func install(_ newApp: String, build: Int) {
-        working = false
-        guard !busy() else { Log.note("a film is playing; updating to \(build) at the next look"); return }
-        Log.note("installing build \(build) and opening it again")
+        began = nil
+        guard !busy() else { Log.tell("a film is playing: build \(build) goes in once it has closed"); return }
+        Log.tell("installing build \(build) and opening it again")
         let target = home
         let pid = ProcessInfo.processInfo.processIdentifier
         func q(_ s: String) -> String { return "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }

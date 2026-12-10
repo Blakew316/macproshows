@@ -428,6 +428,8 @@ final class MainWindow: NSWindowController, NSWindowDelegate, NSTextFieldDelegat
         let p = PlayerWindow(file: file, name: name, titleID: titleID, from: start)
         p.onClose = { [weak self] in
             self?.player = nil
+            // A newer build that waited for the film goes in now, not at the next look.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { Updater.look(force: true) }
             // Continue Watching and the bars show where it got to.
             if let self = self {
                 if let s = self.page as? SearchPage { self.setPage(SearchPage(s.query, open: { [weak self] t in self?.open(t) }), showsBar: true) }

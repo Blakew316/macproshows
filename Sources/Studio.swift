@@ -6,6 +6,13 @@ import Foundation
 enum Studio {
     static let candidates = ["Blakes-Mac-Studio.local", "192.168.68.50", "192.168.68.91"]
     private static var found: String?
+    /// Its own line to the Mac Studio, so a look for it waits behind nothing else the app asks for.
+    private static let session: URLSession = {
+        let c = URLSessionConfiguration.ephemeral
+        c.timeoutIntervalForRequest = 10
+        c.timeoutIntervalForResource = 30
+        return URLSession(configuration: c)
+    }()
 
     /// The address that answers, on the main thread; nil when none does ([quiet]: without a line in the log).
     static func find(quiet: Bool = false, _ done: @escaping (String?) -> Void) {
@@ -19,7 +26,7 @@ enum Studio {
             }
             var r = URLRequest(url: URL(string: "http://\(list[i]):8790/ping")!)
             r.timeoutInterval = 4
-            URLSession.shared.dataTask(with: r) { _, resp, _ in
+            session.dataTask(with: r) { _, resp, _ in
                 if (resp as? HTTPURLResponse)?.statusCode == 200 {
                     found = list[i]
                     DispatchQueue.main.async { done(list[i]) }
@@ -41,7 +48,7 @@ enum Studio {
         guard let kept = found else { find(done); return }
         var r = URLRequest(url: URL(string: "http://\(kept):8790/ping")!)
         r.timeoutInterval = 3
-        URLSession.shared.dataTask(with: r) { _, resp, _ in
+        session.dataTask(with: r) { _, resp, _ in
             let answers = (resp as? HTTPURLResponse)?.statusCode == 200
             DispatchQueue.main.async {
                 if answers { done(kept); return }
@@ -71,7 +78,7 @@ enum Studio {
             guard let url = c.url else { return }
             var r = URLRequest(url: url)
             r.timeoutInterval = 5
-            URLSession.shared.dataTask(with: r) { _, resp, _ in
+            session.dataTask(with: r) { _, resp, _ in
                 if (resp as? HTTPURLResponse)?.statusCode == 200 { return }
                 // No answer at all from the address kept: the next try looks for the Mac Studio afresh.
                 if untilTaken, resp == nil { DispatchQueue.main.async { found = nil } }
