@@ -11,6 +11,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         m.window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         if Check.on { Check.run(m) }
+        // Films come from Drive through this Mac's own line to it, in pieces (DriveDoor), each with the sign-in
+        // that's good at that moment.
+        DriveDoor.shared.source = { Drive.mediaURL($0) }
+        DriveDoor.shared.signIn = { Google.forPiece(again: $0) }
+        DriveDoor.shared.signedIn = { Google.signedIn }
         Updater.busy = { [weak m] in m?.playing ?? false }
         Updater.start()
         Remote.start(m)

@@ -147,6 +147,23 @@ enum Google {
         }
     }
 
+    /// A token for a film's next piece (DriveDoor), good for a few minutes more. For the door's own threads only:
+    /// it waits here for the answer, which comes on the main thread. [again]: Google turned the last one down, so a
+    /// new one. nil when there's none to be had (nobody signed in, or Google can't be reached).
+    static func forPiece(again: Bool) -> String? {
+        if again { dropToken() }
+        let waitFor = DispatchSemaphore(value: 0)
+        let box = NSLock()
+        var text: String?
+        token(atLeast: 5 * 60) { r in
+            if case .success(let t) = r { box.lock(); text = t.text; box.unlock() }
+            waitFor.signal()
+        }
+        _ = waitFor.wait(timeout: .now() + 50)
+        box.lock(); defer { box.unlock() }
+        return text
+    }
+
     /// Forgets the token now (Google turned it down): the next ask gets a new one.
     static func dropToken() {
         lock.lock(); access = nil; expires = .distantPast; lock.unlock()

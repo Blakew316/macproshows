@@ -14,7 +14,7 @@ mkdir -p "$OUT"
 trap 'rm -rf "$OUT"' EXIT
 if command -v xcrun >/dev/null 2>&1; then SWIFTC="xcrun swiftc"; else SWIFTC=swiftc; fi
 PURE="Sources/Keys.swift Sources/Commands.swift Sources/Lan.swift Sources/HelperLine.swift Sources/Screens.swift"
-PURE="$PURE Sources/PlayRules.swift"
+PURE="$PURE Sources/PlayRules.swift Sources/DrivePieces.swift"
 PURE="$PURE remote-ios/Sources/Models.swift remote-ios/Sources/MacKeys.swift remote-ios/Sources/Route.swift"
 PURE="$PURE remote-ios/Sources/PasswordOffer.swift remote-ios/Sources/Holding.swift"
 PURE="$PURE remote-ios/Sources/MacCommands.swift remote-ios/Sources/Prefs.swift remote-ios/Sources/Sending.swift"

@@ -38,6 +38,18 @@ enum Studio {
         ask(0)
     }
 
+    /// A new Google sign-in for the film the Mac Studio is converting (relay.py's /token): it asks Google for the
+    /// film's pieces with the one it was handed, which lasts an hour at most. Sent and forgotten.
+    static func lend(_ file: String) {
+        Google.token(atLeast: 30 * 60) { t in
+            guard case .success(let token) = t, let host = found, let url = URL(string: "http://\(host):8790/token?id=\(file)") else { return }
+            var r = URLRequest(url: url)
+            r.setValue("Bearer \(token.text)", forHTTPHeaderField: "Authorization")
+            r.timeoutInterval = 10
+            session.dataTask(with: r).resume()
+        }
+    }
+
     /// Asked for again next time (it moved, or was off).
     static func forget() { found = nil }
 
