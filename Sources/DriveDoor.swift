@@ -125,6 +125,7 @@ final class DriveDoor: NSObject, URLSessionDataDelegate {
         var t = timeval(tv_sec: 15, tv_usec: 0)
         setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, &t, socklen_t(MemoryLayout<timeval>.size))
         guard let text = readHead(c), let req = DrivePieces.request(text) else { _ = write(c, DrivePieces.refusal(400)); return }
+        watch?("the player asked: " + text.replacingOccurrences(of: "\r\n", with: " | "))
         let parts = req.path.split(separator: "/").map(String.init)
         guard parts.count == 2, parts[0] == key, DrivePieces.isID(parts[1]), req.method == "GET" || req.method == "HEAD" else {
             _ = write(c, DrivePieces.refusal(404)); return
