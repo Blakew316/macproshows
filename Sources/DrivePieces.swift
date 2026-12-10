@@ -159,7 +159,9 @@ enum DrivePieces {
         var h = ranged ? "HTTP/1.1 206 Partial Content\r\n" : "HTTP/1.1 200 OK\r\n"
         h += "Content-Type: \(type)\r\nAccept-Ranges: bytes\r\n"
         if ranged { h += "Content-Range: bytes \(first)-\(last)/\(size)\r\n" }
-        h += "Content-Length: \(last - first + 1)\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
+        // (Nothing about caching: told "no-store", the player kept nothing of what it had read, and asked for the
+        // film again 64 KB at a time, a hundred requests a second. Tests/door caught that.)
+        h += "Content-Length: \(last - first + 1)\r\nConnection: close\r\n\r\n"
         return h
     }
 
@@ -169,7 +171,7 @@ enum DrivePieces {
                                     502: "Bad Gateway", 503: "Service Unavailable"]
         var h = "HTTP/1.1 \(status) \(words[status] ?? "Error")\r\n"
         if status == 416, let s = size { h += "Content-Range: bytes */\(s)\r\n" }
-        h += "Content-Length: 0\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
+        h += "Content-Length: 0\r\nConnection: close\r\n\r\n"
         return h
     }
 

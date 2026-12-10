@@ -144,6 +144,8 @@ func drivePiecesTests() {
         check(h.hasSuffix("\r\n\r\n"))
         let w = DrivePieces.head(first: 0, last: 999, size: 1000, type: "video/mp4", ranged: false)
         check(w.hasPrefix("HTTP/1.1 200 OK\r\n") && !w.contains("Content-Range") && w.contains("Content-Length: 1000\r\n"))
+        // Nothing about caching in it: told "no-store", the player asked for the film again 64 KB at a time.
+        check(!w.lowercased().contains("cache-control"))
         check(DrivePieces.refusal(503).hasPrefix("HTTP/1.1 503 Service Unavailable\r\n"))
         check(DrivePieces.refusal(416, size: 1000).contains("Content-Range: bytes */1000\r\n"))
     }

@@ -109,7 +109,7 @@ func asks(_ phase: String? = nil) -> [Ask] {
 /// What the stand-in was sent in [phase], in a line; and, where it has to hold ([bounded]), that none of it named
 /// more than a piece.
 @discardableResult
-func said(_ phase: String, bounded: Bool) -> [Ask] {
+func said(_ phase: String, bounded: Bool, atMost: Int = 60) -> [Ask] {
     let a = asks(phase)
     let most = a.map { $0.asked }.max() ?? 0
     let total = a.reduce(Int64(0)) { $0 + $1.asked }
@@ -119,6 +119,9 @@ func said(_ phase: String, bounded: Bool) -> [Ask] {
     if bounded {
         check(!a.isEmpty, "Google was asked at all")
         check(over.isEmpty, "no request named more than a piece (\(DrivePieces.megabytes(piece)))" + (over.first.map { ": \($0.range)" } ?? ""))
+        // (Google limits how often it's asked, too: the door's first answer to the player had it ask for the film
+        // 64 KB at a time, thousands of requests in half a minute.)
+        check(a.count <= atMost, "and it was asked no more than \(atMost) times (\(a.count))")
     }
     return a
 }
@@ -164,6 +167,7 @@ func skip(to part: Double, within: Double = 15) -> Bool {
     var landed = false
     let began = Date()
     player.seek(to: CMTime(seconds: to, preferredTimescale: 600)) { _ in landed = true }
+    player.play()
     guard turn(within, until: { landed }) else { print("  the skip to \(clock(to)) never landed"); return false }
     let from = now
     let ok = turn(within) { now - from >= 2 } && abs(from - to) < 15
@@ -232,6 +236,8 @@ check(skip(to: 0.85), "a skip near the end plays")
 said("skips", bounded: true)
 
 print("The sign-in runs out while the film plays")
+tell("phase=between")
+_ = skip(to: 0.1)
 signInLock.lock(); let dead = signIn; signInLock.unlock()
 tell("phase=signin&dead=\(dead)")
 check(playsOn(40), "it plays on for forty seconds with nothing to see")
@@ -269,7 +275,7 @@ turn(20)
 check(asks().count == paused, "a paused film asks Google for nothing more (\(asks().count - paused) requests in 20 s)")
 player.play()
 check(playsOn(5), "and plays on")
-said("pause", bounded: false)
+said("pause", bounded: true)
 
 print("Google's daily limit for the film")
 tell("phase=limit&limit=1")
