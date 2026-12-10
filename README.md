@@ -80,7 +80,10 @@ Nothing here asks Google that way now:
   piece is kept in the app while the film reads on from it (three to a film, in memory, gone when the film
   closes), and the player's next request is answered from it.
 - Each piece goes with whatever Google sign-in is good at that moment, so a film no longer carries the one it was
-  opened with. A piece Google's line drops is asked for again at once from where it stopped.
+  opened with. A piece Google's line drops is asked for again at once from where it stopped, 8 MB at first, not
+  the rest of the piece each time.
+- Google is asked for the film as it is, never packed (`Accept-Encoding: identity`). Left to itself the app says
+  it takes gzip, and a server of Google's that packs a file counts the range in the packed copy.
 - When Google won't send the film, the window says why (its daily limit in the TVs' words; nobody signed in; the
   file gone), and a film at its limit is left alone for five minutes however often it's asked for.
 - Only the film's own reader is answered: the film is opened with a mark, and a request without it gets a 401.
@@ -95,7 +98,8 @@ Nothing here asks Google that way now:
 
 `Tests/door/run.sh` (a Mac with Xcode and ffmpeg; about ten minutes, nothing shown or heard) tries that line
 against a stand-in for Drive that writes down every request it is sent. It asks the line for a film of random
-bytes the way the player does and checks every byte that comes. It plays a film with Apple's player the old way,
+bytes the way the player does and checks every byte that comes, then does the same with a public file on one of
+Google's own servers (not Drive: nobody signs in). It plays a film with Apple's player the old way,
 so the list is seen to catch it, then through the line: playing, skips, a sign-in that runs out, a line that drops,
 Google too busy, its daily limit, a pause, the film closed. And it converts a film with the Mac Studio's converter
 and ffmpeg against the same stand-in. `LINE="lag=150&mbps=300"` makes the stand-in as slow as a line to Google. It

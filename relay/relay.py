@@ -156,8 +156,10 @@ def step(status, why, again):
 def ask(file_id, token, first, last):
     """Google's answer to bytes [first]...[last] of a film: its status, its headers, and its body to read from.
     OSError when Google couldn't be reached."""
+    # (The film as it is, never packed: a server that packs a file counts the range in the packed copy.)
     request = urllib.request.Request(DRIVE % file_id, headers={"Authorization": "Bearer " + token,
-                                                               "Range": "bytes=%d-%d" % (first, last)})
+                                                               "Range": "bytes=%d-%d" % (first, last),
+                                                               "Accept-Encoding": "identity"})
     try:
         answer = urllib.request.urlopen(request, timeout=30)
         return answer.status, answer.headers, answer

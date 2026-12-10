@@ -520,6 +520,10 @@ final class DriveDoor: NSObject, URLSessionDataDelegate {
             var r = URLRequest(url: source(file))
             r.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
             r.setValue("bytes=\(at)-\(stop)", forHTTPHeaderField: "Range")
+            // The file as it is, never packed. Left to itself the app says it takes gzip, and a server of Google's
+            // that packs a file then counts the range in the packed copy: a part of that can't be unpacked. (Seen
+            // on Google's download servers, Tests/door/real.py. Apple's player and the TVs' ask this way too.)
+            r.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
             r.timeoutInterval = 30
             let pull = Pull()
             let task = session.dataTask(with: r)
@@ -573,10 +577,14 @@ final class DriveDoor: NSObject, URLSessionDataDelegate {
                 }
                 continue
             }
-            let type = (answer.allHeaderFields["Content-Type"] as? String) ?? "video/mp4"
+            if let packed = DrivePieces.header(answer.allHeaderFields, "Content-Encoding"), packed.lowercased() != "identity" {
+                task.cancel()
+                return .stopped(.refused, "Google sent the film packed (\(packed)), which can't be read a piece at a time")
+            }
+            let type = DrivePieces.header(answer.allHeaderFields, "Content-Type") ?? "video/mp4"
             var size: Int64?
             if status == 206 {
-                guard let s = DrivePieces.sent(answer.allHeaderFields["Content-Range"] as? String), s.first == at else {
+                guard let s = DrivePieces.sent(DrivePieces.header(answer.allHeaderFields, "Content-Range")), s.first == at else {
                     task.cancel()
                     return .stopped(.refused, "Google sent another part of the film than was asked for")
                 }

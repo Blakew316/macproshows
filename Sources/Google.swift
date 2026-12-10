@@ -148,10 +148,20 @@ enum Google {
     }
 
     /// A token for a film's next piece (DriveDoor), good for a few minutes more. For the door's own threads only:
-    /// it waits here for the answer, which comes on the main thread. [again]: Google turned the last one down, so a
-    /// new one. nil when there's none to be had (nobody signed in, or Google can't be reached).
+    /// it waits here. [again]: Google turned the last one down, so a new one. nil when there's none to be had
+    /// (nobody signed in, or Google can't be reached).
+    ///
+    /// It never waits for the main thread. `token` answers there, and a main thread that was itself waiting for
+    /// the film (the player asked something of it that needs the film's first bytes) would wait for this, and
+    /// this for it. So the token that's kept is read here as it is, and a new one as soon as Google has sent it.
     static func forPiece(again: Bool) -> String? {
         if again { dropToken() }
+        func good() -> String? {
+            lock.lock(); defer { lock.unlock() }
+            if let a = access, expires.timeIntervalSinceNow > 5 * 60 { return a }
+            return nil
+        }
+        if let t = good() { return t }
         let waitFor = DispatchSemaphore(value: 0)
         let box = NSLock()
         var text: String?
@@ -159,9 +169,13 @@ enum Google {
             if case .success(let t) = r { box.lock(); text = t.text; box.unlock() }
             waitFor.signal()
         }
-        _ = waitFor.wait(timeout: .now() + 50)
+        let end = Date().addingTimeInterval(50)
+        while Date() < end {
+            if waitFor.wait(timeout: .now() + 0.25) == .success { break }
+            if let t = good() { return t }
+        }
         box.lock(); defer { box.unlock() }
-        return text
+        return text ?? good()
     }
 
     /// Forgets the token now (Google turned it down): the next ask gets a new one.

@@ -1,9 +1,10 @@
 #!/bin/sh
 # The app's line to Google Drive (Sources/DriveDoor.swift) against a stand-in for Drive that writes down every
 # request it is sent: Tests/door/run.sh
-# Three parts. The door is asked for a film of random bytes the way Apple's player asks, and every byte that comes
-# is checked (bytes.py). Apple's player plays a film through it: starts, skips, a sign-in that runs out, a line that
-# drops, Google's daily limit (main.swift). And the Mac Studio's converter (relay/relay.py) converts one with ffmpeg
+# Four parts. The door is asked for a film of random bytes the way Apple's player asks, and every byte that comes
+# is checked (bytes.py); the same with a public file on one of Google's own servers, when the internet is there
+# (real.py). Apple's player plays a film through it: starts, skips, a sign-in that runs out, a line that drops,
+# Google's daily limit (main.swift). And the Mac Studio's converter (relay/relay.py) converts one with ffmpeg
 # against the same stand-in (converter.py).
 # It needs a Mac with Xcode and ffmpeg (it makes its own films, about a gigabyte, and removes them), and takes about
 # ten minutes. Nothing is shown and nothing is heard. KEEP=<folder> keeps the stand-in's list and the door's notes
@@ -38,6 +39,8 @@ FAILED=0
 # Every byte the door answers, against the film (its own stand-in, and the door alone).
 /usr/bin/python3 Tests/door/bytes.py "$OUT/door" "$OUT" || FAILED=1
 rm -f "$OUT/bytes.bin"
+# The same, with a file on one of Google's own servers (it passes, saying so, where Google can't be reached).
+/usr/bin/python3 Tests/door/real.py "$OUT/door" || FAILED=1
 # Apple's player, through the door.
 "$OUT/door" "$(cat "$OUT/port")" "$OUT/asked.jsonl" "$LINE" || FAILED=1
 # The Mac Studio's converter, with ffmpeg, against the same stand-in.

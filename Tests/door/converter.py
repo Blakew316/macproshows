@@ -166,6 +166,8 @@ def main(argv):
     print("  " + (lines[-1].split(" ", 2)[-1] if lines else "(nothing)"), flush=True)
     want = "asked Google %d times for %s in all" % (len(theirs), megabytes(sum(r.get("asked", 0) for r in theirs)))
     check(bool(lines) and want in lines[-1], "the stand-in counted the same: %s" % want)
+    packed = [r for r in theirs if r.get("takes") != "identity"]
+    check(not packed, "and each asked for the film as it is, never packed" + (": \"%s\"" % packed[0].get("takes") if packed else ""))
     server.shutdown()
     print("passed" if not failures[0] else "FAILED: %d of its checks" % failures[0], flush=True)
     return 0 if not failures[0] else 1

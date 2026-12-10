@@ -331,6 +331,9 @@ def run(FILM, sport, list_file, host, loud):
     everything = asks()
     most = max(r.get("asked", 0) for r in everything)
     check(most <= PIECE, "in all: %d requests to Google, the most in one %.0f MB" % (len(everything), most / MB))
+    # (A server of Google's that packs a file counts the range in the packed copy: see real.py.)
+    packed = [r for r in everything if r.get("takes") != "identity"]
+    check(not packed, "and each asked for the film as it is, never packed" + (": \"%s\"" % packed[0].get("takes") if packed else ""))
     print("passed" if not fails[0] else "FAILED: %d of its checks" % fails[0])
     return 1 if fails[0] else 0
 

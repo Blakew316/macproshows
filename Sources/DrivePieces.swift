@@ -77,6 +77,17 @@ enum DrivePieces {
         return (a, b, Int64(halves[1]))
     }
 
+    /// One of an answer's headers, however the server wrote its name. (Google answers over HTTP/2, where every
+    /// name is in small letters: "content-range". Looked up as "Content-Range" alone, that depends on macOS
+    /// having put the capitals back, and without the Content-Range no piece is taken.)
+    static func header(_ fields: [AnyHashable: Any], _ name: String) -> String? {
+        if let v = fields[name] as? String { return v }
+        for (k, v) in fields {
+            if let key = k as? String, key.caseInsensitiveCompare(name) == .orderedSame { return v as? String }
+        }
+        return nil
+    }
+
     /// Google's own word for a refusal, from its answer's body ("downloadQuotaExceeded", "userRateLimitExceeded").
     static func reason(_ body: Data) -> String? {
         guard let j = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any],

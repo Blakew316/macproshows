@@ -85,6 +85,19 @@ func drivePiecesTests() {
         check(DrivePieces.sent("0-99/12345") == nil)
     }
 
+    test("DrivePieces: an answer's header is found however its name is written") {
+        // Google answers over HTTP/2: every name in small letters.
+        let small: [AnyHashable: Any] = ["content-range": "bytes 0-9/100", "content-type": "video/x-matroska"]
+        equal(DrivePieces.header(small, "Content-Range"), "bytes 0-9/100")
+        equal(DrivePieces.header(small, "Content-Type"), "video/x-matroska")
+        equal(DrivePieces.sent(DrivePieces.header(small, "Content-Range"))?.size, 100)
+        let usual: [AnyHashable: Any] = ["Content-Range": "bytes 5-9/10", "CONTENT-TYPE": "video/mp4"]
+        equal(DrivePieces.header(usual, "Content-Range"), "bytes 5-9/10")
+        equal(DrivePieces.header(usual, "Content-Type"), "video/mp4")
+        check(DrivePieces.header(usual, "Content-Length") == nil)
+        check(DrivePieces.header([:], "Content-Range") == nil)
+    }
+
     test("DrivePieces: Google's word for a refusal") {
         let body = "{\"error\": {\"errors\": [{\"domain\": \"usageLimits\", \"reason\": \"downloadQuotaExceeded\", \"message\": \"The download quota for this file has been exceeded.\"}], \"code\": 403, \"message\": \"The download quota for this file has been exceeded.\"}}"
         equal(DrivePieces.reason(Data(body.utf8)), "downloadQuotaExceeded")

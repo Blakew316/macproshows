@@ -118,7 +118,7 @@ class Handler(BaseHTTPRequestHandler):
                 STATE["busy"] -= 1
         s = span(asked_range, size)
         entry = {"n": n, "at": round(time.time(), 3), "phase": phase, "film": m.group(1), "range": asked_range,
-                 "token": token}
+                 "token": token, "takes": self.headers.get("Accept-Encoding") or ""}
         if s:
             entry.update({"first": s[0], "last": s[1], "open": s[2], "asked": s[1] - s[0] + 1})
         if lag:
@@ -144,19 +144,20 @@ class Handler(BaseHTTPRequestHandler):
             entry["status"] = 416
             note(entry)
             self.send_response(416)
-            self.send_header("Content-Range", "bytes */%d" % size)
-            self.send_header("Content-Length", "0")
+            self.send_header("content-range", "bytes */%d" % size)
+            self.send_header("content-length", "0")
             self.end_headers()
             return
         first, last, _ = s
         entry["status"] = 206 if asked_range else 200
         note(entry)
         self.send_response(entry["status"])
-        self.send_header("Content-Type", "video/mp4")
-        self.send_header("Accept-Ranges", "bytes")
+        # Names in small letters, as Google's own servers write them (they answer over HTTP/2).
+        self.send_header("content-type", "video/mp4")
+        self.send_header("accept-ranges", "bytes")
         if asked_range:
-            self.send_header("Content-Range", "bytes %d-%d/%d" % (first, last, size))
-        self.send_header("Content-Length", str(last - first + 1))
+            self.send_header("content-range", "bytes %d-%d/%d" % (first, last, size))
+        self.send_header("content-length", str(last - first + 1))
         self.end_headers()
         sent = 0
         cut = False

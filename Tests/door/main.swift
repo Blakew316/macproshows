@@ -21,7 +21,8 @@ import Foundation
 // a request and hangs up; a door that asked Google afresh at each named two and a half times what the player took.
 //
 // `door host <the stand-in's port> <a film> [notes]` only opens the door and says where it is: Tests/door/bytes.py
-// asks it for a film of random bytes as the player would, and checks every byte that comes.
+// asks it for a film of random bytes as the player would, and checks every byte that comes. (Tests/door/real.py
+// does the same with a file on Google's own servers.)
 //
 // It needs a Mac (AVFoundation); nobody hears it (the player is muted) and nothing is shown.
 
@@ -32,7 +33,12 @@ if arguments.count >= 4, arguments[1] == "host" {
     let film = arguments[3]
     let lock = NSLock()
     var n = 1
-    DriveDoor.shared.source = { URL(string: "http://127.0.0.1:\(arguments[2])/film/\($0)")! }
+    // (An address in place of the port: every film is that file. Tests/door/real.py gives one on Google's servers.)
+    if arguments[2].hasPrefix("http"), let whole = URL(string: arguments[2]) {
+        DriveDoor.shared.source = { _ in whole }
+    } else {
+        DriveDoor.shared.source = { URL(string: "http://127.0.0.1:\(arguments[2])/film/\($0)")! }
+    }
     DriveDoor.shared.signIn = { again in
         lock.lock(); defer { lock.unlock() }
         if again { n += 1 }
@@ -168,7 +174,7 @@ func tallied(_ film: String) -> DrivePieces.Tally {
 /// more than a piece, and that it wasn't asked more than [atMost] times ([cuts]: not counting the requests that
 /// followed a line the stand-in cut, one for each cut). [film]: and what the player took of it in that part.
 @discardableResult
-func said(_ phase: String, bounded: Bool, atMost: Int = 60, cuts: Bool = false, film: String? = "fast") -> [Ask] {
+func said(_ phase: String, bounded: Bool, atMost: Int = 60, cuts: Bool = false, some: Bool = true, film: String? = "fast") -> [Ask] {
     let a = asks(phase)
     let most = a.map { $0.asked }.max() ?? 0
     let total = a.reduce(Int64(0)) { $0 + $1.asked }
@@ -177,7 +183,7 @@ func said(_ phase: String, bounded: Bool, atMost: Int = 60, cuts: Bool = false, 
     let took = film.map { "; the player took \(DrivePieces.megabytes(tallied($0).gave))" } ?? ""
     print("  Google was asked \(a.count) times, for \(DrivePieces.megabytes(total)) in all (the most in one: \(DrivePieces.megabytes(most))), and sent \(DrivePieces.megabytes(sent))\(took)")
     if bounded {
-        check(!a.isEmpty, "Google was asked at all")
+        if some { check(!a.isEmpty, "Google was asked at all") }
         check(over.isEmpty, "no request named more than a piece (\(DrivePieces.megabytes(piece)))" + (over.first.map { ": \($0.range)" } ?? ""))
         // (Google limits how often it's asked, too: while the door answered the player's second reader, Google was
         // asked thousands of times in half a minute.)
@@ -353,7 +359,8 @@ turn(20)
 check(asks().count == paused, "a paused film asks Google for nothing more (\(asks().count - paused) requests in 20 s)")
 player.play()
 check(playsOn(5), "and plays on")
-said("pause", bounded: true)
+// (On a quick line what the film plays next is already kept, and Google isn't asked at all in this part.)
+said("pause", bounded: true, some: false)
 
 print("Google's daily limit for the film")
 forget("fast")
