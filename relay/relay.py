@@ -200,6 +200,15 @@ def feed(s, at, last, out, ranged=True, ask=None, sleep=time.sleep):
         if not head:
             out.refuse(404 if word == "gone" else 503)
 
+    # The film's size, once an earlier answer has said it: nothing past its end is named. (ffmpeg looks at a
+    # film's last bytes for its index; that was asked for as 8 MB where a few thousand bytes were left.)
+    whole = s.get("size")
+    if whole:
+        if at >= whole:
+            out.refuse(416)
+            return
+        last = whole - 1 if last is None else min(last, whole - 1)
+
     while (last is None or at <= last) and not s.get("gone"):
         if held(s["file"]):
             if not head:
@@ -255,6 +264,7 @@ def feed(s, at, last, out, ranged=True, ask=None, sleep=time.sleep):
             return give_up("refused", "Google sent something other than the piece asked for")
         end = min(end, got[1])
         if got[2] is not None:
+            s["size"] = got[2]
             last = got[2] - 1 if last is None else min(last, got[2] - 1)
         elif got[1] < at + size - 1 and last is None:
             last = got[1]
@@ -283,7 +293,10 @@ def feed(s, at, last, out, ranged=True, ask=None, sleep=time.sleep):
         body.close()
         at += came
         if came < want:
-            # Google's line dropped part-way: the rest from where it stopped.
+            # Google's line dropped part-way: on from where it stopped, asked for as at a new place (8 MB, then
+            # twice as much each time one comes whole). Asked for at the size it had reached, a line that dropped
+            # every few megabytes named 64 MB at every try.
+            previous = 0
             tries = 1 if came else tries + 1
             if later():
                 continue

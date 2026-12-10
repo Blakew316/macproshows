@@ -286,7 +286,11 @@ def run(FILM, sport, list_file, host, loud):
     st, h, b = ask("bytes=%d-%d" % (10 * MB, SIZE - 1), take=40 * MB)
     check(st == 206 and b == FILM[10 * MB:50 * MB], "40 MB through a line that drops are right")
     tell("drop=0")
-    summary("drop")
+    time.sleep(0.5)
+    a, named = summary("drop")
+    came = sum(r.get("sent", 0) for r in a)
+    check(named <= 3 * came + PIECE,
+          "after a drop Google is asked for 8 MB, not the rest of the piece again (%.0f MB named, %.0f MB sent)" % (named / MB, came / MB))
 
     print("The sign-in runs out")
     say("shut", "SHUT")

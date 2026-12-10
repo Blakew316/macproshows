@@ -256,6 +256,27 @@ class Pieces(unittest.TestCase):
         self.assertEqual([(a, b) for a, b, _ in drive.asked][:2], [(0, 7), (3, 10)])
         self.assertLessEqual(max(drive.sizes()), 64)
 
+    def test_after_a_drop_google_is_asked_as_at_a_new_place(self):
+        # The pieces had grown to 32; asked for at that size again after every drop, a line that drops every few
+        # megabytes names the biggest piece at each try.
+        drive = Drive([None, None, ("short", 3), None, None])
+        out = self.feed(session(), 0, None, drive)
+        self.assertEqual(bytes(out.data), FILM)
+        self.assertEqual([(a, b) for a, b, _ in drive.asked][:5], [(0, 7), (8, 23), (24, 55), (27, 34), (35, 50)])
+
+    def test_nothing_past_the_films_end_is_named_once_its_size_is_known(self):
+        s = session()
+        self.feed(s, 0, None, Drive(), Out(leaves=4))
+        # ffmpeg looks at the film's last bytes: asked for as what is left, not a whole piece.
+        drive = Drive()
+        out = self.feed(s, len(FILM) - 5, None, drive)
+        self.assertEqual(bytes(out.data), FILM[-5:])
+        self.assertEqual([(a, b) for a, b, _ in drive.asked], [(len(FILM) - 5, len(FILM) - 1)])
+        # Past its end: said without asking Google.
+        drive = Drive()
+        out = self.feed(s, len(FILM) + 10, None, drive)
+        self.assertEqual((out.refused, drive.asked), ([416], []))
+
     def test_google_out_of_reach_is_tried_again(self):
         drive = Drive([("offline",), ("offline",)])
         out = self.feed(session(), 0, None, drive)

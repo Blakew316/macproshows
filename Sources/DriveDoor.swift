@@ -488,6 +488,11 @@ final class DriveDoor: NSObject, URLSessionDataDelegate {
         var again = false
         var fresh = false
         var tries = 0
+        // The most one request names: the whole piece, until Google's line drops part-way. Then what's left of it
+        // is asked for as at a new place, 8 MB and twice as much each time one comes whole. (Asked for whole each
+        // time, a line that dropped every few megabytes named the rest of a 64 MB piece over and over: ten times
+        // what was sent, Tests/door.)
+        var step = Int64.max
         func dropped() -> Bool {
             p.cond.lock(); defer { p.cond.unlock() }
             return p.dropped
@@ -510,19 +515,21 @@ final class DriveDoor: NSObject, URLSessionDataDelegate {
                 return .stopped(inn ? .offline : .signedOut, inn ? "Google couldn't be reached to sign in again" : "nobody is signed in to Google")
             }
             fresh = false
+            // (What this request names: `stop`. `end` is the piece's own last byte.)
+            let stop = step >= end - at + 1 ? end : at + step - 1
             var r = URLRequest(url: source(file))
             r.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-            r.setValue("bytes=\(at)-\(end)", forHTTPHeaderField: "Range")
+            r.setValue("bytes=\(at)-\(stop)", forHTTPHeaderField: "Range")
             r.timeoutInterval = 30
             let pull = Pull()
             let task = session.dataTask(with: r)
             lock.lock()
             pulls[task.taskIdentifier] = pull
             var t = tallies[file] ?? DrivePieces.Tally()
-            t.ask(end - at + 1)
+            t.ask(stop - at + 1)
             tallies[file] = t
             lock.unlock()
-            watch?("asked Google for bytes=\(at)-\(end) of \(file)")
+            watch?("asked Google for bytes=\(at)-\(stop) of \(file)")
             task.resume()
             // Its answer's head, or no answer at all.
             pull.cond.lock()
@@ -553,7 +560,7 @@ final class DriveDoor: NSObject, URLSessionDataDelegate {
                 task.cancel()
                 let reason = DrivePieces.reason(body)
                 let said = "Google answered \(status)" + (reason.map { " (\($0))" } ?? "")
-                watch?("\(said) to bytes=\(at)-\(end)")
+                watch?("\(said) to bytes=\(at)-\(stop)")
                 if status == 416 { return .past }
                 switch DrivePieces.next(status: status, reason: reason, again: again) {
                 case .send: return .stopped(.refused, said)
@@ -573,7 +580,9 @@ final class DriveDoor: NSObject, URLSessionDataDelegate {
                     task.cancel()
                     return .stopped(.refused, "Google sent another part of the film than was asked for")
                 }
-                end = min(end, s.last)
+                // The file ends before the piece does: the piece ends there too.
+                if let all = s.size { end = min(end, all - 1) }
+                if s.last < stop { end = min(end, s.last) }
                 size = s.size
             } else {
                 // The range was ignored: the whole file in one answer. Taken only where that is no more than a
@@ -600,6 +609,8 @@ final class DriveDoor: NSObject, URLSessionDataDelegate {
             p.cond.broadcast()
             p.cond.unlock()
             lock.lock(); known[file] = (all, type); lock.unlock()
+            // (This answer's own last byte: the file's, when Google sent the whole of a small file.)
+            let upTo = status == 200 ? end : min(stop, end)
             var came: Int64 = 0
             while true {
                 pull.cond.lock()
@@ -617,7 +628,7 @@ final class DriveDoor: NSObject, URLSessionDataDelegate {
                 pull.cond.unlock()
                 if !chunk.isEmpty {
                     // (Never more than was asked for.)
-                    let room = Int(end - at + 1)
+                    let room = Int(upTo - at + 1)
                     if chunk.count > room { chunk = chunk.prefix(room) }
                     p.cond.lock()
                     p.data.append(chunk)
@@ -640,11 +651,18 @@ final class DriveDoor: NSObject, URLSessionDataDelegate {
                 }
             }
             guard at <= end else { break }
-            // Google's line dropped part-way: the rest of the piece, from where it stopped. At once while it was
-            // coming (a megabyte or more of it since it was last asked for); after a wait, longer each time, when
-            // it wasn't. (A second's wait after every drop left the player short, and a player left short asks
-            // for the film in 64 KB blocks, hundreds of them: Tests/door.)
+            if at > upTo {
+                // That request came whole, and there's more of the piece: twice as much next.
+                step = step > DrivePieces.most ? DrivePieces.first : DrivePieces.size(after: step)
+                tries = 0
+                continue
+            }
+            // Google's line dropped part-way: on from where it stopped, 8 MB first. At once while it was coming
+            // (a megabyte or more of it since it was last asked for); after a wait, longer each time, when it
+            // wasn't. (A second's wait after every drop left the player short, and a player left short asks for
+            // the film in 64 KB blocks, hundreds of them: Tests/door.)
             watch?("Google's line stopped at byte \(at) of a piece that ends at \(end)")
+            step = DrivePieces.first
             if came >= 1 << 20 { tries = 0; continue }
             if let out = later(.offline, "Google's line kept dropping") { return out }
         }

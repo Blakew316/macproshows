@@ -301,7 +301,7 @@ check(playsOn(30), "it plays on for half a minute without standing still")
 let playing = tallied("fast")
 check(playing.asked <= playing.gave + piece + (1 << 20), "Google was asked for no more than the player took, give or take a piece (\(DrivePieces.megabytes(playing.asked)) named, \(DrivePieces.megabytes(playing.gave)) taken)")
 check(playing.asks <= 4 + Int(playing.gave / (32 << 20)), "and \(playing.asks) times for it, not at every request of the player's")
-said("play", bounded: true)
+said("play", bounded: true, film: nil)
 
 print("Skips")
 tell("phase=skips")

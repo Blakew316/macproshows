@@ -46,7 +46,8 @@ class Standin:
         urllib.request.urlopen("http://127.0.0.1:%d/control?%s" % (self.port, what), timeout=5).read()
 
     def asks(self, phase=None):
-        """What it was sent ([phase]: in the parts whose name starts so), each with how much went out."""
+        """What it was sent ([phase]: in the parts whose name starts so; the player's part of the test wrote into
+        the same list, so this one's are all "converter-..."), each with how much went out."""
         rows, order = {}, []
         with open(self.listing) as f:
             for line in f:
@@ -114,7 +115,7 @@ def main(argv):
 
     print("The converter: ffmpeg converts a film whose index is at its end, from twenty seconds in", flush=True)
     # (Sent at 64 Mbit/s, so the film lasts the test: ffmpeg takes it as fast as it comes.)
-    google.tell("phase=convert&dead=0&drop=0&limit=0&busy=0&lag=0&mbps=64")
+    google.tell("phase=converter-play&dead=0&drop=0&limit=0&busy=0&lag=0&mbps=64")
     status, body = get("/start?id=tail&from=20&max=1080", "good-1")
     sid = body.get("session") if status == 200 and isinstance(body, dict) else None
     if not check(bool(sid), "it starts (the converter answered %s%s)" % (status, "" if sid else ": %s" % body)):
@@ -124,22 +125,22 @@ def main(argv):
     check(had >= 2, "its first parts are there (%d)" % had)
     time.sleep(6)
     check(parts(sid) > had, "and it goes on converting (%d parts)" % parts(sid))
-    bounded("convert")
+    bounded("converter-play")
 
     print("The sign-in the Mac Pro lent runs out", flush=True)
-    google.tell("phase=signin&dead=1")
-    refused = until(40, lambda: any(r.get("status") == 401 for r in google.asks("signin")))
+    google.tell("phase=converter-signin&dead=1")
+    refused = until(40, lambda: any(r.get("status") == 401 for r in google.asks("converter-signin")))
     check(refused, "Google turns it down")
     status, body = get("/token?id=tail", "good-2")
     check(status == 200 and isinstance(body, dict) and body.get("taken") == 1, "the Mac Pro's new one is taken (%s)" % body)
-    carried = until(20, lambda: any(r.get("status") == 206 and r.get("token") == "good-2" for r in google.asks("signin")))
+    carried = until(20, lambda: any(r.get("status") == 206 and r.get("token") == "good-2" for r in google.asks("converter-signin")))
     check(carried, "and the piece comes with it")
     had = parts(sid)
     check(until(20, lambda: parts(sid) > had), "the conversion carries on")
-    bounded("signin")
+    bounded("converter-signin")
 
     print("Google's daily limit for the film", flush=True)
-    google.tell("phase=limit&limit=1")
+    google.tell("phase=converter-limit&limit=1")
 
     def why():
         status, body = get("/why?id=tail")
@@ -152,7 +153,7 @@ def main(argv):
     status, body = get("/start?id=tail&from=0&max=1080", "good-2")
     check(status == 502 and isinstance(body, dict) and body.get("word") == "limit" and len(google.asks()) == before,
           "asked to start it again, the converter says so by itself: Google isn't asked (it answered %s)" % status)
-    a = google.asks("limit")
+    a = google.asks("converter-limit")
     check(len(a) <= 3, "Google was asked %d times in all once it said so, not again and again" % len(a))
     google.tell("limit=0")
 
@@ -161,7 +162,7 @@ def main(argv):
         relay.stop(sid)
     with open(relay.LOG, encoding="utf-8") as f:
         lines = [l.strip() for l in f if "asked Google" in l]
-    theirs = google.asks("convert") + google.asks("signin") + google.asks("limit")
+    theirs = google.asks("converter-")
     print("  " + (lines[-1].split(" ", 2)[-1] if lines else "(nothing)"), flush=True)
     want = "asked Google %d times for %s in all" % (len(theirs), megabytes(sum(r.get("asked", 0) for r in theirs)))
     check(bool(lines) and want in lines[-1], "the stand-in counted the same: %s" % want)

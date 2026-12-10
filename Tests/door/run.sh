@@ -42,5 +42,5 @@ rm -f "$OUT/bytes.bin"
 "$OUT/door" "$(cat "$OUT/port")" "$OUT/asked.jsonl" "$LINE" || FAILED=1
 # The Mac Studio's converter, with ffmpeg, against the same stand-in.
 /usr/bin/python3 Tests/door/converter.py "$(cat "$OUT/port")" "$OUT/asked.jsonl" "$OUT" || FAILED=1
-[ -z "$KEEP" ] || cp "$OUT/converter.log" "$KEEP"/ 2>/dev/null || true
+[ -z "$KEEP" ] || { mkdir -p "$KEEP" && cp "$OUT/converter.log" "$KEEP"/ 2>/dev/null; } || true
 exit "$FAILED"
