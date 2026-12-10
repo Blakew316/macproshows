@@ -399,9 +399,12 @@ final class DriveDoor: NSObject, URLSessionDataDelegate {
                 }
             }
             guard at <= end else { break }
-            // Google's line dropped part-way: the rest of the piece, from where it stopped.
+            // Google's line dropped part-way: the rest of the piece, from where it stopped. At once while it was
+            // coming (a megabyte or more of it since it was last asked for); after a wait, longer each time, when
+            // it wasn't. (A second's wait after every drop left the player short, and a player left short asks
+            // for the film in 64 KB blocks, hundreds of them: Tests/door.)
             watch?("Google's line stopped at byte \(at) of a piece that ends at \(end)")
-            if came > 0 { tries = 0 }
+            if came >= 1 << 20 { tries = 0; continue }
             if let out = later(.offline, "Google's line kept dropping") { return out }
         }
         return .sent(at - first)

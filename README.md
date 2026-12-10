@@ -18,7 +18,7 @@ shared with the Woodruff apps.
 
 ## Films above 1080p
 
-The Mac Pro plays them itself, straight from Drive, at their full quality, whenever it can. It doesn't go by what the
+The Mac Pro plays them itself, from Drive, at their full quality, whenever it can. It doesn't go by what the
 graphics card says of itself: each film is tried, and the Mac Pro is watched while it plays (`Sources/PlayRules.swift`
 has the rules, `Sources/Player.swift` does what they say).
 
@@ -54,12 +54,44 @@ the converter (`/note`), which keeps it in its own log on the Mac Studio: nobody
 A minute after it starts, the app says there what the Mac Pro is (its macOS, processor and graphics card), and
 says it again every ten minutes until the Mac Studio has taken it.
 
-Everything else plays straight from Drive too. Set the converter up once on the Mac Studio: `./relay/install.sh` (runs
+Everything else plays on the Mac Pro itself too. Set the converter up once on the Mac Studio: `./relay/install.sh` (runs
 at login, kept running; log in `~/Library/Logs/macproshows-relay.log`). After that a newer `relay.py` in this folder
 takes over by itself, once nobody is watching; a converter started before it could do that is started again the same
 way by `publish.sh`, with each build (`relay/renew.py`). "Nobody is watching" is no film's folder left in the
 converter's cache (`~/Library/Caches/macproshows-relay`): a film's is kept until ten minutes after its last part was
 fetched. The Mac Studio has to be on for converted films only.
+
+## How a film is asked of Google Drive
+
+Google gives each file a daily download allowance. It doesn't say how it counts, but a request seems to count as
+what it names, not what is sent. Apple's player names "from here to the film's last byte" at every start, skip and
+try again, and takes a few megabytes of it; ffmpeg does the same. A few of those on a 50-80 GB film used the film's
+allowance up, and Google then refused the film to every device in the house for up to a day ("downloadQuotaExceeded";
+the TVs say "its daily limit"). Builds up to 84 asked that way.
+
+Nothing here asks Google that way now:
+
+- The player asks the app's own line (`Sources/DriveDoor.swift`: 127.0.0.1 only, on a path only the app knows), and
+  that asks Google for 8 MB at a new place, then twice as much each time the read carries straight on, up to 64 MB
+  (`Sources/DrivePieces.swift`; the Google TVs' sizes). The next piece is asked for only once the player has taken
+  the last.
+- Each piece goes with whatever Google sign-in is good at that moment, so a film no longer carries the one it was
+  opened with. A piece Google's line drops is asked for again at once from where it stopped.
+- When Google won't send the film, the window says why (its daily limit in the TVs' words; nobody signed in; the
+  file gone), and a film at its limit is left alone for five minutes however often it's asked for.
+- Only the film's own reader is answered: the film is opened with a mark, and a request without it gets a 401.
+  Apple's player has a second reader that sends nothing the film was opened with. Google always turned it away (it
+  has no sign-in); answered, it reads the whole film again 64 KB at a request, a hundred requests a second.
+- The converter asks the same way: ffmpeg reads the film from `relay.py` itself (`/film/`), which asks Google in
+  the same pieces with the sign-in the Mac Pro hands it, renewed every ten minutes (`/token`). When Google stops
+  sending it, the Mac Pro is told why (`/why`) and says so.
+- When a film closes, what was asked of Google for it goes into the Mac Studio's log: "asked Google 41 times for
+  1.9 GB in all (the most in one: 64 MB), and was sent 1.8 GB". No "most in one" above 64 MB is the check.
+
+`Tests/door/run.sh` (a Mac with Xcode and ffmpeg; about six minutes, nothing shown or heard) plays a film with
+Apple's player through that line, against a stand-in for Drive that writes down every request it is sent. It plays
+the old way first, so the list is seen to catch it, then through the line: playing, skips, a sign-in that runs out,
+a line that drops, Google too busy, its daily limit, a pause, the film closed. It isn't part of the check on GitHub.
 
 ## The iPhone remote
 
@@ -101,6 +133,6 @@ pages and the library's search: Mac (the trackpad), Watch, Commands and Settings
 - What isn't passed on. Command-Q and Command-W in front of Woodruff Watch itself, and Shift-Command-Q anywhere:
   they'd quit it or log out, and the phone couldn't bring it back.
 - Tests: `Tests/run.sh` (the Swift that needs no Mac or iPhone), `control/tests/run.sh` (the helper),
-  `python3 -m unittest discover -s relay/tests` (the meeting point). The check on GitHub runs them and builds both
+  `python3 -m unittest discover -s relay/tests` (the meeting point and the converter). The check on GitHub runs them and builds both
   apps on a Mac. A change to the iPhone app also gets pictures of it from a simulator there (`remote-ios/shots.sh`,
   kept with the run), to look at before a build goes to the iPhones.

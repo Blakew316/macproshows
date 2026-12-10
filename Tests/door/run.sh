@@ -3,6 +3,7 @@
 # stand-in for Drive that writes down every request it is sent: Tests/door/run.sh
 # It needs a Mac with Xcode and ffmpeg (it makes its own film, about 700 MB, and removes it), and takes about six
 # minutes. Nothing is shown and nothing is heard. KEEP=<folder> keeps the stand-in's list and the door's notes there.
+# LINE="lag=150&mbps=300" makes the stand-in as slow to answer and to send as a line to Google is.
 set -e
 cd "$(dirname "$0")/../.."
 OUT="${TMPDIR:-/tmp}/macproshows-door.$$"
@@ -29,4 +30,4 @@ STANDIN=$!
 I=0
 while [ ! -s "$OUT/port" ] && [ "$I" -lt 100 ]; do sleep 0.1; I=$((I + 1)); done
 [ -s "$OUT/port" ] || { echo "the stand-in didn't start"; exit 1; }
-"$OUT/door" "$(cat "$OUT/port")" "$OUT/asked.jsonl"
+"$OUT/door" "$(cat "$OUT/port")" "$OUT/asked.jsonl" "$LINE"

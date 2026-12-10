@@ -14,6 +14,7 @@ Told what to do next at /control (the test's own line):
     limit=1        every request is answered 403 "downloadQuotaExceeded" (Drive's daily limit for a file)
     busy=<n>       the next n requests are answered 403 "userRateLimitExceeded"
     mbps=<n>       how fast it sends (0: as fast as it goes)
+    lag=<ms>       how long before each answer begins (a line to Google across the internet; 0: at once)
 
 Apple's /usr/bin/python3 (3.9), standard library only.
 """
@@ -29,7 +30,7 @@ from socketserver import ThreadingMixIn
 from urllib.parse import parse_qs, urlparse
 
 FILMS = {}
-STATE = {"phase": "start", "dead": 0, "drop": 0, "limit": 0, "busy": 0, "mbps": 0}
+STATE = {"phase": "start", "dead": 0, "drop": 0, "limit": 0, "busy": 0, "mbps": 0, "lag": 0}
 LOCK = threading.Lock()
 LOG = None
 COUNT = [0]
@@ -109,6 +110,7 @@ class Handler(BaseHTTPRequestHandler):
             COUNT[0] += 1
             n = COUNT[0]
             phase, dead, drop, limit, mbps = STATE["phase"], STATE["dead"], STATE["drop"], STATE["limit"], STATE["mbps"]
+            lag = STATE["lag"]
             busy = STATE["busy"] > 0
             good = re.match(r"^good-(\d+)$", token)
             signed = bool(good) and int(good.group(1)) > dead
@@ -119,6 +121,8 @@ class Handler(BaseHTTPRequestHandler):
                  "token": token}
         if s:
             entry.update({"first": s[0], "last": s[1], "open": s[2], "asked": s[1] - s[0] + 1})
+        if lag:
+            time.sleep(lag / 1000.0)
         if not signed:
             entry["status"] = 401
             note(entry)

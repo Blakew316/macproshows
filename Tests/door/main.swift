@@ -23,10 +23,13 @@ setvbuf(stdout, nil, _IOLBF, 0)
 
 let arguments = CommandLine.arguments
 guard arguments.count >= 3, let port = Int(arguments[1]) else {
-    print("door <the stand-in's port> <the stand-in's list>")
+    print("door <the stand-in's port> <the stand-in's list> [<the line to it: \"lag=150&mbps=300\">]")
     exit(2)
 }
 let listPath = arguments[2]
+/// What the line to the stand-in is like, for the whole run (none: as quick as this Mac is, which no line to Google
+/// is: the player behaves differently when an answer takes a moment to begin).
+let line = arguments.count >= 4 && !arguments[3].isEmpty ? arguments[3] : nil
 let base = "http://127.0.0.1:\(port)"
 let piece = DrivePieces.most
 
@@ -207,6 +210,10 @@ _ = NotificationCenter.default.addObserver(forName: DriveDoor.heard, object: nil
 
 // MARK: 1. The old way, so the list is seen to catch it
 
+if let l = line {
+    print("The line to the stand-in: \(l)")
+    tell(l)
+}
 print("The old way: the player straight at Google, as builds up to 84 had it")
 tell("phase=old")
 if start(URL(string: "\(base)/film/fast")!, headers: ["Authorization": "Bearer good-1"]) {
