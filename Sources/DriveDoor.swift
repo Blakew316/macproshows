@@ -4,6 +4,12 @@ import Foundation
 /// (127.0.0.1, a path only this app knows), and this asks Google in bounded pieces (DrivePieces says why: asked
 /// "from here to the end", a few starts and skips used a film's daily allowance up for the whole family).
 ///
+/// Google is asked for each part of a film once. Apple's player doesn't read a film in one go: it takes about ten
+/// megabytes, hangs up, and asks again from where it was a moment later. So a piece isn't tied to the request it
+/// was fetched for: it is kept here (three to a film, 64 MB each at most) and the player's next request reads on
+/// from it. Asked for afresh at every request, Google was asked for two and a half times what the player took
+/// (Tests/door), and twice a second.
+///
 /// What else that settles:
 /// - Each piece goes to Google with whatever sign-in is good at that moment, so a film no longer carries the one it
 ///   was opened with: it ran out up to an hour in, and the film stood still.
@@ -18,7 +24,8 @@ import Foundation
 ///   requests a second (Tests/door counted them: 1,706 of the player's 1,713 requests in twelve seconds). So it is
 ///   turned away as Google turned it away, and Google never hears of it.
 ///
-/// One piece is held in memory while the player takes it (64 MB at most for each line the player has open).
+/// - When the player is left short it asks for the film in 64 KB blocks, hundreds of them. The ones inside a piece
+///   that's kept or on its way are answered from it; Google isn't asked for each.
 final class DriveDoor: NSObject, URLSessionDataDelegate {
     static let shared = DriveDoor()
 
@@ -45,6 +52,9 @@ final class DriveDoor: NSObject, URLSessionDataDelegate {
     private var held: [String: Date] = [:]
     private var tallies: [String: DrivePieces.Tally] = [:]
     private var pulls: [Int: Pull] = [:]
+    private var pieces: [String: [Piece]] = [:]
+    /// Where each film's last small request ended: one that starts there is the same read carrying on.
+    private var runs: [String: Int64] = [:]
     private lazy var session: URLSession = {
         let c = URLSessionConfiguration.ephemeral
         c.timeoutIntervalForRequest = 30
@@ -56,6 +66,13 @@ final class DriveDoor: NSObject, URLSessionDataDelegate {
 
     /// How long a film Google won't send today is left alone before Google is asked again.
     static let holdFor: TimeInterval = 300
+    /// How many pieces of a film are kept: the one being read, and two more (the one before it; another place the
+    /// player reads from as well, as in a film whose index is at its end).
+    static let keeps = 3
+    /// A request for no more than this, at a place nothing is kept of, is asked of Google as it is (the film's
+    /// first two bytes, a look at its index). Not the next one straight after it, though: that is a read in small
+    /// blocks, and gets a piece like any other read.
+    static let small: Int64 = 1 << 20
 
     // MARK: For the film's window
 
@@ -81,6 +98,17 @@ final class DriveDoor: NSObject, URLSessionDataDelegate {
     /// Google is asked for [file] again at the next request (the family asked for it again).
     func letGo(_ file: String) {
         lock.lock(); held[file] = nil; lock.unlock()
+    }
+
+    /// [file]'s window has closed: nothing of it is kept, and what was still on its way from Google is let go.
+    func shut(_ file: String) {
+        lock.lock()
+        let idle = (pieces[file] ?? []).filter { $0.readers <= 0 }
+        pieces[file] = nil
+        runs[file] = nil
+        lock.unlock()
+        // (One the player still reads is let go when it's done with it: `release`.)
+        idle.forEach { $0.drop() }
     }
 
     // MARK: The line the player asks on
@@ -164,7 +192,6 @@ final class DriveDoor: NSObject, URLSessionDataDelegate {
         // What's known once Google has answered: the file's size, so where this request ends. False: nothing of
         // what was asked is there, or the player has gone.
         func opened(_ size: Int64, _ type: String) -> Bool {
-            lock.lock(); known[file] = (size, type); lock.unlock()
             info = (size, type)
             guard !headSent else { return true }
             guard let s = DrivePieces.span(asked, size: size) else {
@@ -177,25 +204,30 @@ final class DriveDoor: NSObject, URLSessionDataDelegate {
             guard write(c, DrivePieces.head(first: s.first, last: s.last, size: size, type: type, ranged: ranged)) else { return false }
             return req.method != "HEAD"
         }
-        func stopped(_ word: DrivePieces.Word, _ said: String) {
-            if !headSent { _ = write(c, DrivePieces.refusal(word == .gone ? 404 : 503)) }
-            tell(file, word, said)
+        // A piece that never came, or not all of it.
+        func ended(_ how: Outcome) {
+            switch how {
+            case .stopped(let word, let said):
+                if !headSent { _ = write(c, DrivePieces.refusal(word == .gone ? 404 : 503)) }
+                tell(file, word, said)
+            case .past:
+                if !headSent { _ = write(c, DrivePieces.refusal(416, size: info?.size)) }
+            case .left, .sent: break
+            }
         }
         // The size first where the request can't be placed without it (the file's last bytes, its head alone):
         // one byte is asked for, and Google's answer names the size.
         var needsSize = req.method == "HEAD"
         if case .last = asked { needsSize = true }
         if info == nil && needsSize {
-            switch pull(file, 0, 0, nil, { size, type in
-                self.lock.lock(); self.known[file] = (size, type); self.lock.unlock()
-                info = (size, type)
-                return true
-            }) {
-            case .stopped(let word, let said): stopped(word, said); return
-            case .past: _ = write(c, DrivePieces.refusal(416)); return
-            case .left, .sent: break
+            let p = piece(file, at: 0, previous: 0, last: 0)
+            let found = read(p, at: 0, most: 1, for: c)
+            release(p)
+            switch found {
+            case .bytes(_, let i): info = i
+            case .ended(let how): ended(how); return
+            case .whole, .gone: return
             }
-            guard info != nil else { _ = write(c, DrivePieces.refusal(502)); return }
         }
         if let i = info {
             guard let s = DrivePieces.span(asked, size: i.size) else { _ = write(c, DrivePieces.refusal(416, size: i.size)); return }
@@ -208,21 +240,44 @@ final class DriveDoor: NSObject, URLSessionDataDelegate {
         }
         var previous: Int64 = 0
         while true {
-            let p = DrivePieces.piece(at: at, previous: previous, last: last)
-            switch pull(file, p.first, p.last, c, opened) {
-            case .sent(let n):
-                guard n > 0 else { return }
-                at += n
-                previous = p.last - p.first + 1
-            case .left: return
-            case .past:
+            // The piece this place is in: one that's kept, or a new one asked of Google.
+            let p = piece(file, at: at, previous: previous, last: last)
+            var on = false
+            reading: while true {
+                switch read(p, at: at, most: 1 << 20, for: c) {
+                case .gone:
+                    break reading
+                case .bytes(var data, let i):
+                    guard opened(i.size, i.type) else { break reading }
+                    // (No more than was asked for: a request can end inside a piece.)
+                    if let l = last, at + Int64(data.count) - 1 > l { data = data.prefix(Int(l - at + 1)) }
+                    guard write(c, data) else { break reading }
+                    at += Int64(data.count)
+                    lock.lock()
+                    var t = tallies[file] ?? DrivePieces.Tally()
+                    t.gave += Int64(data.count)
+                    tallies[file] = t
+                    lock.unlock()
+                    if let l = last, at > l { break reading }
+                case .whole:
+                    // All of it has gone to the player: the next one, twice the size.
+                    previous = p.planned
+                    on = true
+                    break reading
+                case .ended(let how):
+                    ended(how)
+                    break reading
+                }
+            }
+            release(p)
+            guard on else { return }
+            // (Where the request ends is known once anything of it has been sent; a piece that ended before the
+            // first byte asked for means there is nothing there.)
+            guard let l = last else {
                 if !headSent { _ = write(c, DrivePieces.refusal(416, size: info?.size)) }
                 return
-            case .stopped(let word, let said):
-                stopped(word, said)
-                return
             }
-            guard let l = last, at <= l else { return }
+            guard at <= l else { return }
         }
     }
 
@@ -235,18 +290,184 @@ final class DriveDoor: NSObject, URLSessionDataDelegate {
         }
     }
 
-    // MARK: A piece from Google
+    // MARK: The pieces that are kept
 
     private enum Outcome {
-        /// The piece went to the player: this many bytes.
+        /// The piece came whole: this many bytes.
         case sent(Int64)
-        /// The player has gone (it skipped, or the film closed).
+        /// Nobody wanted it any more (the film closed, or it was put out for a newer piece).
         case left
         /// Nothing is there (past the file's end).
         case past
         /// Google won't send it, or can't be reached.
         case stopped(DrivePieces.Word, String)
     }
+
+    /// A piece of a film as it comes from Google: asked for once, and kept while the player reads on from it.
+    private final class Piece {
+        let file: String
+        let first: Int64
+        /// The size it was asked as, which the piece after it doubles (0: a small request, asked as it was).
+        let planned: Int64
+        let cond = NSCondition()
+        // With `cond` held:
+        /// Its last byte: the one asked for, then the file's own last when Google says the file ends sooner.
+        var last: Int64
+        var data = Data()
+        var info: (size: Int64, type: String)?
+        /// How it ended (`.sent`: it is whole); nil while it is coming.
+        var end: Outcome?
+        /// Nobody will read it: its line to Google is let go.
+        var dropped = false
+        // With the door's `lock` held:
+        var readers = 0
+        var used = Date()
+
+        init(file: String, first: Int64, last: Int64, planned: Int64) {
+            self.file = file
+            self.first = first
+            self.last = last
+            self.planned = planned
+        }
+
+        /// Whether byte [at] is in it, or will be (not in one that failed, or was let go).
+        func holds(_ at: Int64) -> Bool {
+            cond.lock(); defer { cond.unlock() }
+            if dropped { return false }
+            if let e = end {
+                guard case .sent = e else { return false }
+            }
+            return first <= at && at <= last
+        }
+
+        /// Whether it is whole and ends just before [at]: a read that carries on from it.
+        func endsBefore(_ at: Int64) -> Bool {
+            cond.lock(); defer { cond.unlock() }
+            guard let e = end, case .sent = e else { return false }
+            return last + 1 == at
+        }
+
+        func drop() {
+            cond.lock()
+            dropped = true
+            cond.broadcast()
+            cond.unlock()
+        }
+    }
+
+    /// The piece byte [at] of [file] is in, with this reader counted on it (`release` when done). One that's kept
+    /// when there is one: the player hangs up every few megabytes and asks again from where it was, and what
+    /// Google was already asked for is waiting here. Otherwise a new piece, asked of Google: the size after
+    /// [previous] (0: a new place; twice a kept piece's that ends just before), never past [last] (what the player
+    /// asked for) or into a piece that's kept. A request for no more than `small` is asked as it is, and not kept,
+    /// unless it carries on from the last one or from a kept piece: a player left short reads the film in 64 KB
+    /// blocks, hundreds of them one after another, and each would be a request to Google.
+    private func piece(_ file: String, at: Int64, previous: Int64, last: Int64?) -> Piece {
+        lock.lock()
+        var list = pieces[file] ?? []
+        if let p = list.first(where: { $0.holds(at) }) {
+            p.readers += 1
+            p.used = Date()
+            lock.unlock()
+            return p
+        }
+        let size = known[file]?.size
+        var bound = last
+        if let s = size { bound = min(bound ?? (s - 1), s - 1) }
+        let carried = list.first(where: { $0.endsBefore(at) })
+        let little = bound.map { $0 >= at && $0 - at + 1 <= DriveDoor.small } ?? false
+        let p: Piece
+        if little, let b = bound, carried == nil, runs[file] != at {
+            p = Piece(file: file, first: at, last: b, planned: 0)
+            runs[file] = b + 1
+        } else {
+            // (A small request that carries on gets a whole piece, wherever it ends itself: the next ones are in it.)
+            if little { bound = size.map { $0 - 1 } }
+            var before = previous
+            if before == 0, let c = carried { before = c.planned }
+            var want = DrivePieces.piece(at: at, previous: before, last: bound)
+            if let ahead = list.filter({ $0.first > at }).map({ $0.first }).min(), ahead - 1 < want.last { want.last = ahead - 1 }
+            p = Piece(file: file, first: want.first, last: max(want.first, want.last), planned: DrivePieces.size(after: before))
+            list.append(p)
+            // The oldest that nobody reads make room.
+            while list.count > DriveDoor.keeps,
+                  let i = list.indices.filter({ list[$0].readers == 0 && list[$0] !== p }).min(by: { list[$0].used < list[$1].used }) {
+                list[i].drop()
+                list.remove(at: i)
+            }
+            pieces[file] = list
+            // Another film's: nobody reads on from them now.
+            for (other, theirs) in pieces where other != file {
+                theirs.filter { $0.readers == 0 }.forEach { $0.drop() }
+                let read = theirs.filter { $0.readers > 0 }
+                pieces[other] = read.isEmpty ? nil : read
+            }
+        }
+        p.readers = 1
+        lock.unlock()
+        Thread.detachNewThread { [weak self] in self?.fill(p) }
+        return p
+    }
+
+    /// A reader is done with [p]. A piece that isn't kept (a small one, or a closed film's) is let go with its last.
+    private func release(_ p: Piece) {
+        lock.lock()
+        p.readers -= 1
+        p.used = Date()
+        let orphan = p.readers <= 0 && !(pieces[p.file]?.contains { $0 === p } ?? false)
+        lock.unlock()
+        if orphan { p.drop() }
+    }
+
+    /// What a reader finds at a place in a piece.
+    private enum Found {
+        /// Some of the film from there on, and the file's size and kind.
+        case bytes(Data, (size: Int64, type: String))
+        /// The piece is whole, and ends before there.
+        case whole
+        /// It never came, or not as far as there.
+        case ended(Outcome)
+        /// The player has let go of its line.
+        case gone
+    }
+
+    /// Up to [most] bytes of [p] from [at], waited for while they are still coming from Google.
+    private func read(_ p: Piece, at: Int64, most: Int, for c: Int32) -> Found {
+        p.cond.lock()
+        defer { p.cond.unlock() }
+        while true {
+            let from = Int(at - p.first)
+            if from >= 0, from < p.data.count, let i = p.info {
+                let n = min(most, p.data.count - from)
+                let start = p.data.startIndex + from
+                return .bytes(p.data.subdata(in: start..<(start + n)), i)
+            }
+            if let e = p.end {
+                if case .sent = e { return .whole }
+                return .ended(e)
+            }
+            _ = p.cond.wait(until: Date().addingTimeInterval(0.5))
+            if gone(c) { return .gone }
+        }
+    }
+
+    private func fill(_ p: Piece) {
+        let how = fetch(p)
+        p.cond.lock()
+        p.end = how
+        p.cond.broadcast()
+        p.cond.unlock()
+        if case .sent = how { return }
+        // It never came whole: not kept, so the film is asked for afresh there.
+        lock.lock()
+        if var list = pieces[p.file], let i = list.firstIndex(where: { $0 === p }) {
+            list.remove(at: i)
+            pieces[p.file] = list.isEmpty ? nil : list
+        }
+        lock.unlock()
+    }
+
+    // MARK: A piece from Google
 
     /// Google's answer to one request, as it arrives.
     private final class Pull {
@@ -258,17 +479,19 @@ final class DriveDoor: NSObject, URLSessionDataDelegate {
         var error: Error?
     }
 
-    /// Bytes [first]...[to] of [file] asked of Google and written to the player's line [c] as they arrive (nil:
-    /// to nobody, only to learn the file's size). A piece that stops part-way is asked for again from where it
-    /// stopped; a sign-in Google turns down is replaced once. [opened]: Google's first good answer, with the file's
-    /// size and kind; false ends it.
-    private func pull(_ file: String, _ first: Int64, _ to: Int64, _ c: Int32?, _ opened: (Int64, String) -> Bool) -> Outcome {
-        var at = first
-        var end = to
+    /// [p] asked of Google, and kept as it arrives. A piece that stops part-way is asked for again from where it
+    /// stopped; a sign-in Google turns down is replaced once.
+    private func fetch(_ p: Piece) -> Outcome {
+        let file = p.file
+        var at = p.first
+        var end = p.last
         var again = false
         var fresh = false
         var tries = 0
-        var told = false
+        func dropped() -> Bool {
+            p.cond.lock(); defer { p.cond.unlock() }
+            return p.dropped
+        }
         func later(_ word: DrivePieces.Word, _ said: String) -> Outcome? {
             tries += 1
             guard let w = DrivePieces.wait(beforeTry: tries) else { return .stopped(word, said) }
@@ -276,12 +499,12 @@ final class DriveDoor: NSObject, URLSessionDataDelegate {
             while slept < w {
                 Thread.sleep(forTimeInterval: 0.25)
                 slept += 0.25
-                if let c = c, gone(c) { return .left }
+                if dropped() { return .left }
             }
             return nil
         }
         while at <= end {
-            if let c = c, gone(c) { return .left }
+            if dropped() { return .left }
             guard let token = signIn(fresh) else {
                 let inn = signedIn()
                 return .stopped(inn ? .offline : .signedOut, inn ? "Google couldn't be reached to sign in again" : "nobody is signed in to Google")
@@ -291,10 +514,10 @@ final class DriveDoor: NSObject, URLSessionDataDelegate {
             r.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
             r.setValue("bytes=\(at)-\(end)", forHTTPHeaderField: "Range")
             r.timeoutInterval = 30
-            let p = Pull()
+            let pull = Pull()
             let task = session.dataTask(with: r)
             lock.lock()
-            pulls[task.taskIdentifier] = p
+            pulls[task.taskIdentifier] = pull
             var t = tallies[file] ?? DrivePieces.Tally()
             t.ask(end - at + 1)
             tallies[file] = t
@@ -302,18 +525,18 @@ final class DriveDoor: NSObject, URLSessionDataDelegate {
             watch?("asked Google for bytes=\(at)-\(end) of \(file)")
             task.resume()
             // Its answer's head, or no answer at all.
-            p.cond.lock()
-            while p.response == nil && !p.finished {
-                _ = p.cond.wait(until: Date().addingTimeInterval(0.5))
-                if p.response == nil && !p.finished, let c = c {
-                    p.cond.unlock()
-                    if gone(c) { task.cancel(); return .left }
-                    p.cond.lock()
+            pull.cond.lock()
+            while pull.response == nil && !pull.finished {
+                _ = pull.cond.wait(until: Date().addingTimeInterval(0.5))
+                if pull.response == nil && !pull.finished {
+                    pull.cond.unlock()
+                    if dropped() { task.cancel(); return .left }
+                    pull.cond.lock()
                 }
             }
-            let response = p.response
-            let failed = p.error
-            p.cond.unlock()
+            let response = pull.response
+            let failed = pull.error
+            pull.cond.unlock()
             guard let answer = response else {
                 watch?("no answer from Google: \(failed?.localizedDescription ?? "nothing said")")
                 if let out = later(.offline, "Google couldn't be reached (\(failed?.localizedDescription ?? "no answer"))") { return out }
@@ -322,11 +545,11 @@ final class DriveDoor: NSObject, URLSessionDataDelegate {
             let status = answer.statusCode
             guard status == 200 || status == 206 else {
                 // Its words for the refusal, which come with it.
-                p.cond.lock()
+                pull.cond.lock()
                 let until = Date().addingTimeInterval(5)
-                while !p.finished && Date() < until { _ = p.cond.wait(until: until) }
-                let body = p.refusal
-                p.cond.unlock()
+                while !pull.finished && Date() < until { _ = pull.cond.wait(until: until) }
+                let body = pull.refusal
+                pull.cond.unlock()
                 task.cancel()
                 let reason = DrivePieces.reason(body)
                 let said = "Google answered \(status)" + (reason.map { " (\($0))" } ?? "")
@@ -363,27 +586,43 @@ final class DriveDoor: NSObject, URLSessionDataDelegate {
                 end = whole - 1
                 size = whole
             }
-            if !told, let s = size {
-                told = true
-                guard opened(s, type) else { task.cancel(); return .left }
+            guard let all = size else {
+                task.cancel()
+                return .stopped(.refused, "Google didn't say how big the film is")
             }
+            // Where the piece ends is known now, and the file's size: its readers can begin.
+            p.cond.lock()
+            if p.info == nil {
+                p.info = (all, type)
+                p.data.reserveCapacity(Int(end - p.first + 1))
+            }
+            p.last = end
+            p.cond.broadcast()
+            p.cond.unlock()
+            lock.lock(); known[file] = (all, type); lock.unlock()
             var came: Int64 = 0
             while true {
-                p.cond.lock()
-                while p.arrived.isEmpty && !p.finished {
-                    _ = p.cond.wait(until: Date().addingTimeInterval(0.5))
-                    if p.arrived.isEmpty && !p.finished, let c = c {
-                        p.cond.unlock()
-                        if gone(c) { task.cancel(); return .left }
-                        p.cond.lock()
+                pull.cond.lock()
+                while pull.arrived.isEmpty && !pull.finished {
+                    _ = pull.cond.wait(until: Date().addingTimeInterval(0.5))
+                    if pull.arrived.isEmpty && !pull.finished {
+                        pull.cond.unlock()
+                        if dropped() { task.cancel(); return .left }
+                        pull.cond.lock()
                     }
                 }
-                let chunk = p.arrived
-                p.arrived = Data()
-                let finished = p.finished
-                p.cond.unlock()
+                var chunk = pull.arrived
+                pull.arrived = Data()
+                let finished = pull.finished
+                pull.cond.unlock()
                 if !chunk.isEmpty {
-                    if let c = c, !write(c, chunk) { task.cancel(); return .left }
+                    // (Never more than was asked for.)
+                    let room = Int(end - at + 1)
+                    if chunk.count > room { chunk = chunk.prefix(room) }
+                    p.cond.lock()
+                    p.data.append(chunk)
+                    p.cond.broadcast()
+                    p.cond.unlock()
                     at += Int64(chunk.count)
                     came += Int64(chunk.count)
                     lock.lock()
@@ -391,10 +630,12 @@ final class DriveDoor: NSObject, URLSessionDataDelegate {
                     t.got += Int64(chunk.count)
                     tallies[file] = t
                     lock.unlock()
+                    // (Looked at as it comes too: a piece that arrives without a pause was never let go.)
+                    if !finished && dropped() { task.cancel(); return .left }
                 }
                 if finished && chunk.isEmpty { break }
                 if finished {
-                    p.cond.lock(); let more = !p.arrived.isEmpty; p.cond.unlock()
+                    pull.cond.lock(); let more = !pull.arrived.isEmpty; pull.cond.unlock()
                     if !more { break }
                 }
             }
@@ -407,7 +648,7 @@ final class DriveDoor: NSObject, URLSessionDataDelegate {
             if came >= 1 << 20 { tries = 0; continue }
             if let out = later(.offline, "Google's line kept dropping") { return out }
         }
-        return .sent(at - first)
+        return .sent(at - p.first)
     }
 
     private func pull(for task: URLSessionTask) -> Pull? {

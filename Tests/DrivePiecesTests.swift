@@ -159,8 +159,9 @@ func drivePiecesTests() {
         t.ask(32 * mb)
         t.ask(16 * mb)
         t.got = 40 * mb
+        t.gave = 38 * mb
         // (The most in one is what was counted, not the most there may be: the line in the log is the check.)
-        equal(t.words, "asked Google 3 times for 56 MB in all (the most in one: 32 MB), and was sent 40 MB")
+        equal(t.words, "asked Google 3 times for 56 MB in all (the most in one: 32 MB), was sent 40 MB, and the player took 38 MB")
         equal(t.biggest, 32 * mb)
         equal(DrivePieces.megabytes(3 * 1024 * mb), "3.0 GB")
     }

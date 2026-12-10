@@ -13,6 +13,7 @@ import Foundation
 /// So the player asks this Mac (DriveDoor), and this asks Google for 8 MB at a new place, then twice as much each
 /// time the read carries straight on, up to 64 MB: the TVs' pieces. The next piece is asked for only when the player
 /// has taken the last one, so a player that stops reading (its buffer full, a skip, a pause) asks for nothing more.
+/// A piece is kept while the player reads on from it (DriveDoor), so each part of a film is asked of Google once.
 /// What's worked out, without a line to anything, is here; it's tested in Tests/DrivePiecesTests.swift.
 enum DrivePieces {
     static let first: Int64 = 8 << 20
@@ -187,6 +188,10 @@ enum DrivePieces {
         /// The most that one request named (counted, not taken from `most`: this line in the log is the check).
         var biggest: Int64 = 0
         var got: Int64 = 0
+        /// What went on to the player. Held against `asked`, it says how much Google was asked for that nobody took
+        /// (a piece is asked for whole, and the player may skip away from it). It can be more than Google sent: a
+        /// part the player reads twice is asked of Google once (DriveDoor keeps it).
+        var gave: Int64 = 0
 
         /// One more request, for [bytes].
         mutating func ask(_ bytes: Int64) {
@@ -196,7 +201,7 @@ enum DrivePieces {
         }
 
         var words: String {
-            return "asked Google \(asks) times for \(DrivePieces.megabytes(asked)) in all (the most in one: \(DrivePieces.megabytes(biggest))), and was sent \(DrivePieces.megabytes(got))"
+            return "asked Google \(asks) times for \(DrivePieces.megabytes(asked)) in all (the most in one: \(DrivePieces.megabytes(biggest))), was sent \(DrivePieces.megabytes(got)), and the player took \(DrivePieces.megabytes(gave))"
         }
     }
 

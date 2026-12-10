@@ -402,6 +402,8 @@ final class PlayerWindow: NSWindowController, NSWindowDelegate {
                 }
                 self.player.replaceCurrentItem(with: item)
                 self.player.play()
+                // The Mac Studio fetches the film from here on: what this Mac kept of it is let go.
+                DriveDoor.shared.shut(self.file)
             }
         }.resume()
     }
@@ -854,6 +856,8 @@ final class PlayerWindow: NSWindowController, NSWindowDelegate {
         playingWatch = []
         NotificationCenter.default.removeObserver(self)
         player.replaceCurrentItem(with: nil)
+        // Nothing of the film is kept, and what was on its way from Google is let go.
+        DriveDoor.shared.shut(file)
         onClose?()
     }
 }

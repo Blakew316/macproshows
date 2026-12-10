@@ -1,9 +1,13 @@
 #!/bin/sh
-# Plays a film with Apple's player through the app's line to Google Drive (Sources/DriveDoor.swift), against a
-# stand-in for Drive that writes down every request it is sent: Tests/door/run.sh
-# It needs a Mac with Xcode and ffmpeg (it makes its own film, about 700 MB, and removes it), and takes about six
-# minutes. Nothing is shown and nothing is heard. KEEP=<folder> keeps the stand-in's list and the door's notes there.
-# LINE="lag=150&mbps=300" makes the stand-in as slow to answer and to send as a line to Google is.
+# The app's line to Google Drive (Sources/DriveDoor.swift) against a stand-in for Drive that writes down every
+# request it is sent: Tests/door/run.sh
+# Three parts. The door is asked for a film of random bytes the way Apple's player asks, and every byte that comes
+# is checked (bytes.py). Apple's player plays a film through it: starts, skips, a sign-in that runs out, a line that
+# drops, Google's daily limit (main.swift). And the Mac Studio's converter (relay/relay.py) converts one with ffmpeg
+# against the same stand-in (converter.py).
+# It needs a Mac with Xcode and ffmpeg (it makes its own films, about a gigabyte, and removes them), and takes about
+# ten minutes. Nothing is shown and nothing is heard. KEEP=<folder> keeps the stand-in's list and the door's notes
+# there. LINE="lag=150&mbps=300" makes the stand-in as slow to answer and to send as a line to Google is.
 set -e
 cd "$(dirname "$0")/../.."
 OUT="${TMPDIR:-/tmp}/macproshows-door.$$"
@@ -30,4 +34,13 @@ STANDIN=$!
 I=0
 while [ ! -s "$OUT/port" ] && [ "$I" -lt 100 ]; do sleep 0.1; I=$((I + 1)); done
 [ -s "$OUT/port" ] || { echo "the stand-in didn't start"; exit 1; }
-"$OUT/door" "$(cat "$OUT/port")" "$OUT/asked.jsonl" "$LINE"
+FAILED=0
+# Every byte the door answers, against the film (its own stand-in, and the door alone).
+/usr/bin/python3 Tests/door/bytes.py "$OUT/door" "$OUT" || FAILED=1
+rm -f "$OUT/bytes.bin"
+# Apple's player, through the door.
+"$OUT/door" "$(cat "$OUT/port")" "$OUT/asked.jsonl" "$LINE" || FAILED=1
+# The Mac Studio's converter, with ffmpeg, against the same stand-in.
+/usr/bin/python3 Tests/door/converter.py "$(cat "$OUT/port")" "$OUT/asked.jsonl" "$OUT" || FAILED=1
+[ -z "$KEEP" ] || cp "$OUT/converter.log" "$KEEP"/ 2>/dev/null || true
+exit "$FAILED"

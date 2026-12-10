@@ -17,13 +17,48 @@ import Foundation
 // straight at Google it got nowhere, but through a door that answered it, it read the film again 64 KB at a request
 // (thousands of requests to Google in half a minute). The door turns it away; this checks Google never hears of it.
 //
+// And it counts what Google was asked for against what the player took. The player takes a film ten megabytes at
+// a request and hangs up; a door that asked Google afresh at each named two and a half times what the player took.
+//
+// `door host <the stand-in's port> <a film> [notes]` only opens the door and says where it is: Tests/door/bytes.py
+// asks it for a film of random bytes as the player would, and checks every byte that comes.
+//
 // It needs a Mac (AVFoundation); nobody hears it (the player is muted) and nothing is shown.
 
 setvbuf(stdout, nil, _IOLBF, 0)
 
 let arguments = CommandLine.arguments
+if arguments.count >= 4, arguments[1] == "host" {
+    let film = arguments[3]
+    let lock = NSLock()
+    var n = 1
+    DriveDoor.shared.source = { URL(string: "http://127.0.0.1:\(arguments[2])/film/\($0)")! }
+    DriveDoor.shared.signIn = { again in
+        lock.lock(); defer { lock.unlock() }
+        if again { n += 1 }
+        return "good-\(n)"
+    }
+    if arguments.count > 4 { DriveDoor.shared.watch = { print("NOTE " + $0) } }
+    guard let url = DriveDoor.shared.url(for: film), let mark = DriveDoor.shared.headers.first else { print("FAILED: the door didn't open"); exit(1) }
+    print("URL \(url.absoluteString)")
+    print("MARK \(mark.key) \(mark.value)")
+    _ = NotificationCenter.default.addObserver(forName: DriveDoor.heard, object: nil, queue: nil) { n in
+        print("HEARD \(n.userInfo?["word"] ?? "") \(n.userInfo?["said"] ?? "")")
+    }
+    Thread.detachNewThread {
+        while let line = readLine() {
+            if line == "tally" { print("TALLY " + DriveDoor.shared.tally(film).words) }
+            if line == "shut" { DriveDoor.shared.shut(film); print("SHUT") }
+            if line == "letgo" { DriveDoor.shared.letGo(film); print("LETGO") }
+            if line == "quit" { exit(0) }
+        }
+        exit(0)
+    }
+    dispatchMain()
+}
 guard arguments.count >= 3, let port = Int(arguments[1]) else {
     print("door <the stand-in's port> <the stand-in's list> [<the line to it: \"lag=150&mbps=300\">]")
+    print("door host <the stand-in's port> <a film> [notes]")
     exit(2)
 }
 let listPath = arguments[2]
@@ -113,22 +148,41 @@ func asks(_ phase: String? = nil) -> [Ask] {
     return order.compactMap { all[$0] }.filter { phase == nil || $0.phase == phase }
 }
 
-/// What the stand-in was sent in [phase], in a line; and, where it has to hold ([bounded]), that none of it named
-/// more than a piece.
+/// What the door says it asked of Google, since this was last asked: one part's, and added up for the end, where
+/// it is held against the stand-in's own list.
+var counted: [String: DrivePieces.Tally] = [:]
 @discardableResult
-func said(_ phase: String, bounded: Bool, atMost: Int = 60) -> [Ask] {
+func tallied(_ film: String) -> DrivePieces.Tally {
+    let t = DriveDoor.shared.tally(film)
+    var all = counted[film] ?? DrivePieces.Tally()
+    all.asks += t.asks
+    all.asked += t.asked
+    all.biggest = max(all.biggest, t.biggest)
+    all.got += t.got
+    all.gave += t.gave
+    counted[film] = all
+    return t
+}
+
+/// What the stand-in was sent in [phase], in a line; and, where it has to hold ([bounded]), that none of it named
+/// more than a piece, and that it wasn't asked more than [atMost] times ([cuts]: not counting the requests that
+/// followed a line the stand-in cut, one for each cut). [film]: and what the player took of it in that part.
+@discardableResult
+func said(_ phase: String, bounded: Bool, atMost: Int = 60, cuts: Bool = false, film: String? = "fast") -> [Ask] {
     let a = asks(phase)
     let most = a.map { $0.asked }.max() ?? 0
     let total = a.reduce(Int64(0)) { $0 + $1.asked }
     let sent = a.reduce(Int64(0)) { $0 + $1.sent }
     let over = a.filter { $0.asked > piece }
-    print("  Google was asked \(a.count) times, for \(DrivePieces.megabytes(total)) in all (the most in one: \(DrivePieces.megabytes(most))), and sent \(DrivePieces.megabytes(sent))")
+    let took = film.map { "; the player took \(DrivePieces.megabytes(tallied($0).gave))" } ?? ""
+    print("  Google was asked \(a.count) times, for \(DrivePieces.megabytes(total)) in all (the most in one: \(DrivePieces.megabytes(most))), and sent \(DrivePieces.megabytes(sent))\(took)")
     if bounded {
         check(!a.isEmpty, "Google was asked at all")
         check(over.isEmpty, "no request named more than a piece (\(DrivePieces.megabytes(piece)))" + (over.first.map { ": \($0.range)" } ?? ""))
         // (Google limits how often it's asked, too: while the door answered the player's second reader, Google was
         // asked thousands of times in half a minute.)
-        check(a.count <= atMost, "and it was asked no more than \(atMost) times (\(a.count))")
+        let after = cuts ? a.filter { $0.cut }.count : 0
+        check(a.count - after <= atMost, "and it was asked no more than \(atMost) times (\(a.count - after))" + (cuts ? ", apart from once more after each of the \(after) cuts" : ""))
     }
     return a
 }
@@ -182,10 +236,16 @@ func skip(to part: Double, within: Double = 15) -> Bool {
     return ok
 }
 
-func shut() {
+/// The film's window closes, as the app closes it.
+func shut(_ film: String? = nil) {
     player.pause()
     player.replaceCurrentItem(with: nil)
+    if let f = film { DriveDoor.shared.shut(f) }
 }
+
+/// Nothing of [film] is kept in the door from here on, so what the player asks for next has to be asked of Google
+/// (what's kept would answer a skip back to a place the film has been).
+func forget(_ film: String) { DriveDoor.shared.shut(film) }
 
 // MARK: The door, with the stand-in where Google is
 
@@ -224,7 +284,7 @@ if start(URL(string: "\(base)/film/fast")!, headers: ["Authorization": "Bearer g
 }
 shut()
 turn(2)
-let old = said("old", bounded: false)
+let old = said("old", bounded: false, film: nil)
 let oldOver = old.filter { $0.asked > piece }
 check(!oldOver.isEmpty, "the list catches it: \(oldOver.count) of its requests named more than a piece" + (oldOver.first.map { " (the first: \($0.range))" } ?? ""))
 
@@ -237,6 +297,10 @@ let opened = start(fast, headers: DriveDoor.shared.headers)
 check(opened, "the film opens and plays")
 guard opened else { print("FAILED"); exit(1) }
 check(playsOn(30), "it plays on for half a minute without standing still")
+// (What the door counted, read at one moment: the stand-in's list is held against it at the end.)
+let playing = tallied("fast")
+check(playing.asked <= playing.gave + piece + (1 << 20), "Google was asked for no more than the player took, give or take a piece (\(DrivePieces.megabytes(playing.asked)) named, \(DrivePieces.megabytes(playing.gave)) taken)")
+check(playing.asks <= 4 + Int(playing.gave / (32 << 20)), "and \(playing.asks) times for it, not at every request of the player's")
 said("play", bounded: true)
 
 print("Skips")
@@ -258,20 +322,23 @@ check(a.contains { $0.status == 206 && $0.token != "good-\(dead)" }, "and the pi
 
 print("The sign-in runs out, then a skip")
 signInLock.lock(); let dead2 = signIn; signInLock.unlock()
+forget("fast")
 tell("phase=signin2&dead=\(dead2)")
 check(skip(to: 0.4), "the skip plays")
 a = said("signin2", bounded: true)
 check(a.contains { $0.status == 401 } && a.contains { $0.status == 206 }, "turned down, then sent with a new sign-in")
 
 print("Google's line drops every 3 MB")
+forget("fast")
 tell("phase=drop&drop=\(3 << 20)")
 check(skip(to: 0.05), "a skip plays")
 check(playsOn(25), "it plays on for twenty-five seconds")
-a = said("drop", bounded: true)
+a = said("drop", bounded: true, cuts: true)
 check(a.filter { $0.cut }.count >= 3, "the line was cut \(a.filter { $0.cut }.count) times, and each time the rest was asked for from where it stopped")
 tell("drop=0")
 
 print("Google says it's too busy, twice")
+forget("fast")
 tell("phase=busy&busy=2")
 check(skip(to: 0.7, within: 20), "the skip plays once Google answers")
 a = said("busy", bounded: true)
@@ -289,6 +356,7 @@ check(playsOn(5), "and plays on")
 said("pause", bounded: true)
 
 print("Google's daily limit for the film")
+forget("fast")
 tell("phase=limit&limit=1")
 heard.removeAll()
 _ = skip(to: 0.95, within: 6)
@@ -309,7 +377,7 @@ turn(1)
 a = said("limit", bounded: false)
 check(status == 503 && a.count == before, "asked again, the door says no by itself: Google isn't asked (it answered \(status))")
 check(a.count <= 3, "Google was asked \(a.count) times in all once it said so, not again and again")
-shut()
+shut("fast")
 
 print("The limit has cleared, and the film is asked for again")
 tell("phase=cleared&limit=0")
@@ -317,7 +385,7 @@ DriveDoor.shared.letGo("fast")
 check(start(fast, headers: DriveDoor.shared.headers), "it opens and plays")
 check(playsOn(5), "and plays on")
 said("cleared", bounded: true)
-shut()
+shut("fast")
 turn(2)
 
 print("A film with its index at the end")
@@ -326,11 +394,11 @@ guard let tail = DriveDoor.shared.url(for: "tail") else { print("FAILED: the doo
 check(start(tail, headers: DriveDoor.shared.headers), "it opens and plays")
 check(playsOn(10), "it plays on")
 check(skip(to: 0.5), "a skip plays")
-said("tail", bounded: true)
+said("tail", bounded: true, film: "tail")
 
 print("The film is closed")
 tell("phase=closed")
-shut()
+shut("tail")
 turn(4)
 let closed = asks().count
 turn(12)
@@ -354,11 +422,14 @@ print("  in all the player asked the door \(own) times; \(away - 1) of those wer
 
 print("What the app writes in the Mac Studio's log, against the stand-in's own list")
 for film in ["fast", "tail"] {
-    let t = DriveDoor.shared.tally(film)
+    tallied(film)
+    let t = counted[film] ?? DrivePieces.Tally()
     let theirs = asks().filter { $0.film == film && $0.phase != "old" }
+    let named = theirs.reduce(Int64(0)) { $0 + $1.asked }
     print("  \(film): \(t.words)")
-    check(t.asks == theirs.count, "\(film): the app counted \(t.asks) requests, the stand-in \(theirs.count)")
-    check(t.asked == theirs.reduce(Int64(0)) { $0 + $1.asked }, "\(film): and they named the same amount")
+    // (The app counts a request as it makes it; one let go that instant, at a skip, may never reach Google.)
+    check(t.asks >= theirs.count && t.asks - theirs.count <= 2, "\(film): the app counted \(t.asks) requests, the stand-in \(theirs.count)")
+    check(t.asked >= named && t.asked - named <= 2 * piece, "\(film): the app says they named \(DrivePieces.megabytes(t.asked)), the stand-in \(DrivePieces.megabytes(named))")
     check(t.biggest <= piece, "\(film): the most in one was \(DrivePieces.megabytes(t.biggest))")
 }
 print("  a new sign-in was asked for \(signIns) times")

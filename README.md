@@ -75,6 +75,10 @@ Nothing here asks Google that way now:
   that asks Google for 8 MB at a new place, then twice as much each time the read carries straight on, up to 64 MB
   (`Sources/DrivePieces.swift`; the Google TVs' sizes). The next piece is asked for only once the player has taken
   the last.
+- Each part of a film is asked of Google once. Apple's player takes about ten megabytes at a request, hangs up and
+  asks again from where it was; asked afresh at each, Google was asked for about twice what the player took. So a
+  piece is kept in the app while the film reads on from it (three to a film, in memory, gone when the film
+  closes), and the player's next request is answered from it.
 - Each piece goes with whatever Google sign-in is good at that moment, so a film no longer carries the one it was
   opened with. A piece Google's line drops is asked for again at once from where it stopped.
 - When Google won't send the film, the window says why (its daily limit in the TVs' words; nobody signed in; the
@@ -86,12 +90,16 @@ Nothing here asks Google that way now:
   the same pieces with the sign-in the Mac Pro hands it, renewed every ten minutes (`/token`). When Google stops
   sending it, the Mac Pro is told why (`/why`) and says so.
 - When a film closes, what was asked of Google for it goes into the Mac Studio's log: "asked Google 41 times for
-  1.9 GB in all (the most in one: 64 MB), and was sent 1.8 GB". No "most in one" above 64 MB is the check.
+  1.9 GB in all (the most in one: 64 MB), was sent 1.9 GB, and the player took 1.8 GB". No "most in one" above
+  64 MB, and "in all" close to what the player took, is the check.
 
-`Tests/door/run.sh` (a Mac with Xcode and ffmpeg; about six minutes, nothing shown or heard) plays a film with
-Apple's player through that line, against a stand-in for Drive that writes down every request it is sent. It plays
-the old way first, so the list is seen to catch it, then through the line: playing, skips, a sign-in that runs out,
-a line that drops, Google too busy, its daily limit, a pause, the film closed. It isn't part of the check on GitHub.
+`Tests/door/run.sh` (a Mac with Xcode and ffmpeg; about ten minutes, nothing shown or heard) tries that line
+against a stand-in for Drive that writes down every request it is sent. It asks the line for a film of random
+bytes the way the player does and checks every byte that comes. It plays a film with Apple's player the old way,
+so the list is seen to catch it, then through the line: playing, skips, a sign-in that runs out, a line that drops,
+Google too busy, its daily limit, a pause, the film closed. And it converts a film with the Mac Studio's converter
+and ffmpeg against the same stand-in. `LINE="lag=150&mbps=300"` makes the stand-in as slow as a line to Google. It
+isn't part of the check on GitHub.
 
 ## The iPhone remote
 
