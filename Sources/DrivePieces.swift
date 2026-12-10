@@ -137,20 +137,19 @@ enum DrivePieces {
         return n >= 1 && n <= waits.count ? waits[n - 1] : nil
     }
 
-    /// A request as the player sent it: its method, its path and its Range. nil when it isn't one.
-    static func request(_ head: String) -> (method: String, path: String, range: String?)? {
+    /// A request as the player sent it: its method, its path, its Range, and everything it carried (the names in
+    /// small letters). nil when it isn't one.
+    static func request(_ head: String) -> (method: String, path: String, range: String?, headers: [String: String])? {
         let lines = head.components(separatedBy: "\r\n")
         let first = lines[0].split(separator: " ")
         guard first.count >= 2 else { return nil }
-        var range: String?
+        var headers: [String: String] = [:]
         for l in lines.dropFirst() {
             guard let colon = l.firstIndex(of: ":") else { continue }
-            if l[..<colon].trimmingCharacters(in: .whitespaces).lowercased() == "range" {
-                range = l[l.index(after: colon)...].trimmingCharacters(in: .whitespaces)
-            }
+            headers[l[..<colon].trimmingCharacters(in: .whitespaces).lowercased()] = l[l.index(after: colon)...].trimmingCharacters(in: .whitespaces)
         }
         let path = String(first[1].split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false).first ?? "")
-        return (String(first[0]).uppercased(), path, range)
+        return (String(first[0]).uppercased(), path, headers["range"], headers)
     }
 
     /// The answer's head for the player: bytes [first]...[last] of a file of [size] bytes ([ranged]: it asked for a
@@ -159,16 +158,15 @@ enum DrivePieces {
         var h = ranged ? "HTTP/1.1 206 Partial Content\r\n" : "HTTP/1.1 200 OK\r\n"
         h += "Content-Type: \(type)\r\nAccept-Ranges: bytes\r\n"
         if ranged { h += "Content-Range: bytes \(first)-\(last)/\(size)\r\n" }
-        // (Nothing about caching: told "no-store", the player kept nothing of what it had read, and asked for the
-        // film again 64 KB at a time, a hundred requests a second. Tests/door caught that.)
         h += "Content-Length: \(last - first + 1)\r\nConnection: close\r\n\r\n"
         return h
     }
 
-    /// The answer when there's no film to send ([status]: 503 while Google won't send it, 416 past its end, …).
+    /// The answer when there's no film to send ([status]: 503 while Google won't send it, 416 past its end, 401 to
+    /// a request that isn't the film's own, …).
     static func refusal(_ status: Int, size: Int64? = nil) -> String {
-        let words: [Int: String] = [400: "Bad Request", 403: "Forbidden", 404: "Not Found", 416: "Range Not Satisfiable",
-                                    502: "Bad Gateway", 503: "Service Unavailable"]
+        let words: [Int: String] = [400: "Bad Request", 401: "Unauthorized", 403: "Forbidden", 404: "Not Found",
+                                    416: "Range Not Satisfiable", 502: "Bad Gateway", 503: "Service Unavailable"]
         var h = "HTTP/1.1 \(status) \(words[status] ?? "Error")\r\n"
         if status == 416, let s = size { h += "Content-Range: bytes */\(s)\r\n" }
         h += "Content-Length: 0\r\nConnection: close\r\n\r\n"

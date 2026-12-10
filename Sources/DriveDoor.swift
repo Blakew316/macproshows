@@ -12,6 +12,12 @@ import Foundation
 /// - Google's answer is read: when it won't send the film (its daily limit, nobody signed in), the film's window
 ///   is told, and says so. Apple's player shows none of that: it stands still and calls itself ready.
 ///
+/// - Only the film's own reader is answered (`headers`). Apple's player has a second reader, which sends nothing
+///   the film was opened with. Straight at Google it got nowhere, having no sign-in, and nothing was missed. Here,
+///   where the sign-in is added for it, it read the whole film a second time, 64 KB at a request and a hundred
+///   requests a second (Tests/door counted them: 1,706 of the player's 1,713 requests in twelve seconds). So it is
+///   turned away as Google turned it away, and Google never hears of it.
+///
 /// One piece is held in memory while the player takes it (64 MB at most for each line the player has open).
 final class DriveDoor: NSObject, URLSessionDataDelegate {
     static let shared = DriveDoor()
@@ -33,6 +39,8 @@ final class DriveDoor: NSObject, URLSessionDataDelegate {
     private var listener: Int32 = -1
     private var port: UInt16 = 0
     private let key = UUID().uuidString.replacingOccurrences(of: "-", with: "")
+    private let mark = UUID().uuidString.replacingOccurrences(of: "-", with: "")
+    private static let markName = "X-Woodruff-Film"
     private var known: [String: (size: Int64, type: String)] = [:]
     private var held: [String: Date] = [:]
     private var tallies: [String: DrivePieces.Tally] = [:]
@@ -57,6 +65,10 @@ final class DriveDoor: NSObject, URLSessionDataDelegate {
         if listener < 0 && !open() { return nil }
         return URL(string: "http://127.0.0.1:\(port)/\(key)/\(file)")
     }
+
+    /// What the film is opened with ("AVURLAssetHTTPHeaderFieldsKey"), so its own reader's requests carry it: a
+    /// request without it is turned away.
+    var headers: [String: String] { return [DriveDoor.markName: mark] }
 
     /// What was asked of Google for [file] since this was last read.
     func tally(_ file: String) -> DrivePieces.Tally {
@@ -129,6 +141,11 @@ final class DriveDoor: NSObject, URLSessionDataDelegate {
         let parts = req.path.split(separator: "/").map(String.init)
         guard parts.count == 2, parts[0] == key, DrivePieces.isID(parts[1]), req.method == "GET" || req.method == "HEAD" else {
             _ = write(c, DrivePieces.refusal(404)); return
+        }
+        // Not the film's own reader: answered as Google answered it (no sign-in, so no film), and Google isn't asked.
+        guard req.headers[DriveDoor.markName.lowercased()] == mark else {
+            watch?("turned away, not the film's own reader: \(req.range ?? "no range")")
+            _ = write(c, DrivePieces.refusal(401)); return
         }
         let file = parts[1]
         let asked = DrivePieces.asked(req.range)

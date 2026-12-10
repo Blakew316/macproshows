@@ -13,6 +13,10 @@ import Foundation
 // It also goes through what stopped films: a sign-in Google turns down part-way, a line that drops, Google too
 // busy, Google's daily limit, a pause, the film closed.
 //
+// And it counts the requests. Apple's player has a second reader that sends nothing the film was opened with:
+// straight at Google it got nowhere, but through a door that answered it, it read the film again 64 KB at a request
+// (thousands of requests to Google in half a minute). The door turns it away; this checks Google never hears of it.
+//
 // It needs a Mac (AVFoundation); nobody hears it (the player is muted) and nothing is shown.
 
 setvbuf(stdout, nil, _IOLBF, 0)
@@ -119,8 +123,8 @@ func said(_ phase: String, bounded: Bool, atMost: Int = 60) -> [Ask] {
     if bounded {
         check(!a.isEmpty, "Google was asked at all")
         check(over.isEmpty, "no request named more than a piece (\(DrivePieces.megabytes(piece)))" + (over.first.map { ": \($0.range)" } ?? ""))
-        // (Google limits how often it's asked, too: the door's first answer to the player had it ask for the film
-        // 64 KB at a time, thousands of requests in half a minute.)
+        // (Google limits how often it's asked, too: while the door answered the player's second reader, Google was
+        // asked thousands of times in half a minute.)
         check(a.count <= atMost, "and it was asked no more than \(atMost) times (\(a.count))")
     }
     return a
@@ -222,7 +226,7 @@ check(!oldOver.isEmpty, "the list catches it: \(oldOver.count) of its requests n
 print("Through the door: the film plays")
 tell("phase=play")
 guard let fast = DriveDoor.shared.url(for: "fast") else { print("FAILED: the door didn't open"); exit(1) }
-let opened = start(fast)
+let opened = start(fast, headers: DriveDoor.shared.headers)
 check(opened, "the film opens and plays")
 guard opened else { print("FAILED"); exit(1) }
 check(playsOn(30), "it plays on for half a minute without standing still")
@@ -291,6 +295,7 @@ let answered = DispatchSemaphore(value: 0)
 var status = 0
 var probe = URLRequest(url: fast)
 probe.setValue("bytes=0-1", forHTTPHeaderField: "Range")
+for (name, value) in DriveDoor.shared.headers { probe.setValue(value, forHTTPHeaderField: name) }
 URLSession.shared.dataTask(with: probe) { _, r, _ in status = (r as? HTTPURLResponse)?.statusCode ?? 0; answered.signal() }.resume()
 _ = answered.wait(timeout: .now() + 5)
 turn(1)
@@ -302,7 +307,7 @@ shut()
 print("The limit has cleared, and the film is asked for again")
 tell("phase=cleared&limit=0")
 DriveDoor.shared.letGo("fast")
-check(start(fast), "it opens and plays")
+check(start(fast, headers: DriveDoor.shared.headers), "it opens and plays")
 check(playsOn(5), "and plays on")
 said("cleared", bounded: true)
 shut()
@@ -311,7 +316,7 @@ turn(2)
 print("A film with its index at the end")
 tell("phase=tail")
 guard let tail = DriveDoor.shared.url(for: "tail") else { print("FAILED: the door didn't open"); exit(1) }
-check(start(tail), "it opens and plays")
+check(start(tail, headers: DriveDoor.shared.headers), "it opens and plays")
 check(playsOn(10), "it plays on")
 check(skip(to: 0.5), "a skip plays")
 said("tail", bounded: true)
@@ -323,6 +328,22 @@ turn(4)
 let closed = asks().count
 turn(12)
 check(asks().count == closed, "a closed film asks Google for nothing more (\(asks().count - closed) requests in 12 s)")
+
+print("A request that isn't the film's own reader's")
+tell("phase=stranger")
+let knocked = DispatchSemaphore(value: 0)
+var strangers = 0
+var stranger = URLRequest(url: fast)
+stranger.setValue("bytes=0-1", forHTTPHeaderField: "Range")
+URLSession.shared.dataTask(with: stranger) { _, r, _ in strangers = (r as? HTTPURLResponse)?.statusCode ?? 0; knocked.signal() }.resume()
+_ = knocked.wait(timeout: .now() + 5)
+turn(1)
+check(strangers == 401 && asks("stranger").isEmpty, "it is turned away (the door answered \(strangers)), and Google isn't asked (\(asks("stranger").count) requests)")
+notesLock.lock()
+let away = notes.filter { $0.hasPrefix("turned away") }.count
+let own = notes.filter { $0.hasPrefix("the player asked") }.count
+notesLock.unlock()
+print("  in all the player asked the door \(own) times; \(away - 1) of those were its second reader's, turned away")
 
 print("What the app writes in the Mac Studio's log, against the stand-in's own list")
 for film in ["fast", "tail"] {

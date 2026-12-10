@@ -126,6 +126,10 @@ func drivePiecesTests() {
     test("DrivePieces: the player's request is read") {
         var r = DrivePieces.request("GET /abc/1AbC_d-9?x=1 HTTP/1.1\r\nHost: 127.0.0.1:5000\r\nrange: bytes=0-1\r\nAccept: */*")
         check(r?.method == "GET" && r?.path == "/abc/1AbC_d-9" && r?.range == "bytes=0-1")
+        // (What else it carried, whatever case its name was sent in: the door looks for the film's own mark there.)
+        check(r?.headers["host"] == "127.0.0.1:5000" && r?.headers["accept"] == "*/*" && r?.headers["x-woodruff-film"] == nil)
+        r = DrivePieces.request("GET /abc/x HTTP/1.1\r\nX-Woodruff-Film: abc123\r\nRange: bytes=5-")
+        check(r?.headers["x-woodruff-film"] == "abc123" && r?.range == "bytes=5-")
         r = DrivePieces.request("HEAD /abc/x HTTP/1.1\r\nHost: h")
         check(r?.method == "HEAD" && r?.path == "/abc/x" && r?.range == nil)
         check(DrivePieces.request("nonsense") == nil)
@@ -144,9 +148,8 @@ func drivePiecesTests() {
         check(h.hasSuffix("\r\n\r\n"))
         let w = DrivePieces.head(first: 0, last: 999, size: 1000, type: "video/mp4", ranged: false)
         check(w.hasPrefix("HTTP/1.1 200 OK\r\n") && !w.contains("Content-Range") && w.contains("Content-Length: 1000\r\n"))
-        // Nothing about caching in it: told "no-store", the player asked for the film again 64 KB at a time.
-        check(!w.lowercased().contains("cache-control"))
         check(DrivePieces.refusal(503).hasPrefix("HTTP/1.1 503 Service Unavailable\r\n"))
+        check(DrivePieces.refusal(401).hasPrefix("HTTP/1.1 401 Unauthorized\r\n"))
         check(DrivePieces.refusal(416, size: 1000).contains("Content-Range: bytes */1000\r\n"))
     }
 

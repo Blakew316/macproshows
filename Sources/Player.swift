@@ -326,7 +326,9 @@ final class PlayerWindow: NSWindowController, NSWindowDelegate {
                 self.fail("This Mac couldn’t open its own line for the film. Quit Woodruff Watch and open it again.")
                 return
             }
-            self.place(AVURLAsset(url: url), from: seconds, paused: paused, mine: mine)
+            // (The door answers only requests that carry what it hands out here: DriveDoor says why.)
+            self.place(AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": DriveDoor.shared.headers]),
+                       from: seconds, paused: paused, mine: mine)
         }
     }
 
