@@ -1,5 +1,11 @@
 import Foundation
 
+/// The system's `bind`, named from outside the class: inside it, in the app, `bind` is AppKit's (every NSObject has
+/// one, for Cocoa bindings), and the app didn't compile. (The door's own test is built without AppKit and never saw it.)
+private func bindSocket(_ fd: Int32, _ address: UnsafePointer<sockaddr>, _ size: socklen_t) -> Int32 {
+    return bind(fd, address, size)
+}
+
 /// The way a film comes from Google Drive. The player asks this Mac, on a line nothing but this Mac can reach
 /// (127.0.0.1, a path only this app knows), and this asks Google in bounded pieces (DrivePieces says why: asked
 /// "from here to the end", a few starts and skips used a film's daily allowance up for the whole family).
@@ -125,7 +131,7 @@ final class DriveDoor: NSObject, URLSessionDataDelegate {
         a.sin_port = 0
         a.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
         let size = socklen_t(MemoryLayout<sockaddr_in>.size)
-        let bound = withUnsafePointer(to: &a) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, size) } }
+        let bound = withUnsafePointer(to: &a) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bindSocket(fd, $0, size) } }
         guard bound == 0, listen(fd, 16) == 0 else { close(fd); return false }
         var got = sockaddr_in()
         var len = size
