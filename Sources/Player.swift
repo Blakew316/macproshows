@@ -217,6 +217,8 @@ final class PlayerWindow: NSWindowController, NSWindowDelegate {
     /// Where it was at the last such look, and since when it hasn't moved while it should be playing.
     private var stoodAt = -1.0
     private var stillSince: Date?
+    /// How far into the film the player had read at the last look (`stand`).
+    private var aheadSeen = 0.0
     /// It stopped by itself and is about to be opened again (`broke`): said once, opened once.
     private var mending = false
     /// The sound and the subtitles picked in the player, by name, kept for when the film is opened again.
@@ -364,8 +366,8 @@ final class PlayerWindow: NSWindowController, NSWindowDelegate {
             }
             let asset = self.fromDrive(token.text)
             // What the file holds is read first, so the film that's open stops for as short a time as can be.
-            asset.loadValuesAsynchronously(forKeys: ["tracks", "duration"]) {
-                DispatchQueue.main.async { [weak self] in
+            asset.loadValuesAsynchronously(forKeys: ["tracks", "duration"]) { [weak self] in
+                DispatchQueue.main.async {
                     guard let self = self else { return }
                     self.renewing = false
                     guard !self.closed, !self.gaveUp, mine == self.opening, self.placed, !self.viaStudio,
@@ -579,7 +581,13 @@ final class PlayerWindow: NSWindowController, NSWindowDelegate {
         let now = player.currentTime().seconds
         let pos = offset + (now.isFinite ? now : 0)
         let wants = player.rate > 0
-        if !wants || abs(pos - stoodAt) > 0.4 { stoodAt = pos; stillSince = nil } else if stillSince == nil { stillSince = Date() }
+        // While more of the film keeps coming in it isn't standing still, only slow to start (a slow line, just after
+        // a skip): opened again, what had arrived would be thrown away. (Tried on the Mac Studio: a film whose line
+        // dropped, or whose sign-in had run out, read no further at all.)
+        let ahead = item.loadedTimeRanges.map { $0.timeRangeValue }.map { $0.start.seconds + $0.duration.seconds }.filter { $0.isFinite }.max() ?? 0
+        let arriving = ahead > aheadSeen + 0.5
+        aheadSeen = ahead
+        if !wants || arriving || abs(pos - stoodAt) > 0.4 { stoodAt = pos; stillSince = nil } else if stillSince == nil { stillSince = Date() }
         let still = stillSince.map { Date().timeIntervalSince($0) } ?? 0
         let left = viaStudio ? nil : signInEnds?.timeIntervalSinceNow
         switch PlayRules.stand(wants: wants, stillFor: still, signInLeft: left, viaStudio: viaStudio) {
