@@ -75,7 +75,8 @@ Two things keep the Mac Pro from being left with an app that can't open, which h
   number in `opened` there two seconds after it comes up. If the new one hasn't within two minutes, it is closed, the
   build before is put back and opened, the new one's number is written in `failed`, and that build isn't taken
   again: the Mac Pro waits for a newer one and tells the Mac Studio's log
-  ("build N was put in and didn't open here"). `Sources/Settle.swift` is the program that does it.
+  ("build N was put in and didn't open here"). A build goes in only once the one before it is kept, and however it
+  ends the app is opened again. `Sources/Settle.swift` is the program that does it.
 - **The app lives in Applications, wherever it was opened.** A copy opened anywhere else (unzipped in iCloud Drive
   or Downloads) copies itself into Applications, over whatever is there unless that is the same build or a newer
   one that has come up on this Mac, and that one is opened (`Sources/Home.swift`). So by hand it is: double-click

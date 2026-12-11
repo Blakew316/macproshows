@@ -48,28 +48,33 @@ enum Settle {
     /// For /bin/sh, run apart from the app: once the app ([pid]) has quit, the build in [target] is kept in [kept],
     /// build [build] is copied from [new] over [target] (the folder itself stays, so the Dock keeps its icon) and
     /// opened. It then has [wait] seconds to write its number in [mark] (the app does as it comes up). If it
-    /// doesn't, it is closed, the kept build is put back and opened, and [build] is written in [failed].
+    /// doesn't, it is closed, the kept build is put back, and [build] is written in [failed]. A build is put in
+    /// only once the one before it is kept, and however it goes the app in [target] is opened at the end.
+    /// (Every file is copied, `-I`: left to itself rsync passes over one whose size and time are the same, and a
+    /// build number is such a file.)
     static func update(pid: Int32, new: String, target: String, kept: String, mark: String, failed: String,
                        build: Int, wait: Int) -> String {
         return """
         while kill -0 \(pid) 2>/dev/null; do sleep 0.3; done
+        rm -rf \(q(kept))
         mkdir -p \(q(kept))
-        /usr/bin/rsync -a --delete \(q(target + "/")) \(q(kept + "/")) || rm -rf \(q(kept))
-        rm -f \(q(mark))
-        if /usr/bin/rsync -a --delete \(q(new + "/")) \(q(target + "/")); then
-          xattr -dr com.apple.quarantine \(q(target)) 2>/dev/null
-          open \(q(target))
-          n=0
-          while [ $n -lt \(wait) ]; do
-            if [ "$(cat \(q(mark)) 2>/dev/null)" = "\(build)" ]; then exit 0; fi
+        if /usr/bin/rsync -aI --delete \(q(target + "/")) \(q(kept + "/")) && [ -d \(q(kept + "/Contents")) ]; then
+          rm -f \(q(mark))
+          if /usr/bin/rsync -aI --delete \(q(new + "/")) \(q(target + "/")); then
+            xattr -dr com.apple.quarantine \(q(target)) 2>/dev/null
+            open \(q(target))
+            n=0
+            while [ $n -lt \(wait) ]; do
+              if [ "$(cat \(q(mark)) 2>/dev/null)" = "\(build)" ]; then exit 0; fi
+              sleep 1
+              n=$((n + 1))
+            done
+            pkill -x Shows 2>/dev/null
             sleep 1
-            n=$((n + 1))
-          done
+          fi
+          /usr/bin/rsync -aI --delete \(q(kept + "/")) \(q(target + "/"))
         fi
-        [ -d \(q(kept + "/Contents")) ] || exit 1
-        pkill -x Shows 2>/dev/null
-        sleep 1
-        /usr/bin/rsync -a --delete \(q(kept + "/")) \(q(target + "/")) && echo \(build) > \(q(failed))
+        echo \(build) > \(q(failed))
         open \(q(target))
         """
     }

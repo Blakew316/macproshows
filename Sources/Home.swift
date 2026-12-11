@@ -39,6 +39,37 @@ enum Home {
         return p.terminationStatus == 0
     }
 
+    /// The app at [here] copied over the one at [place]. By this app itself, which reads its own files wherever it
+    /// was opened (a program started for it might not be let into iCloud Drive or Downloads). All of it is copied
+    /// beside the place first, so the one in the place is whole until its contents are changed for the new; what was
+    /// there is set aside until the new is in, and put back if it can't be. The folder itself stays, and the Dock
+    /// keeps its icon.
+    private static func copy(_ here: String, into place: String) throws {
+        let fm = FileManager.default
+        let beside = (place as NSString).deletingLastPathComponent
+        let coming = beside + "/.Woodruff Watch.coming", going = beside + "/.Woodruff Watch.going"
+        try? fm.removeItem(atPath: coming)
+        try? fm.removeItem(atPath: going)
+        defer {
+            try? fm.removeItem(atPath: coming)
+            try? fm.removeItem(atPath: going)
+        }
+        try fm.copyItem(atPath: here, toPath: coming)
+        try fm.createDirectory(atPath: place, withIntermediateDirectories: true)
+        try fm.createDirectory(atPath: going, withIntermediateDirectories: true)
+        let old = try fm.contentsOfDirectory(atPath: place)
+        do {
+            for item in old { try fm.moveItem(atPath: place + "/" + item, toPath: going + "/" + item) }
+            for item in try fm.contentsOfDirectory(atPath: coming) { try fm.moveItem(atPath: coming + "/" + item, toPath: place + "/" + item) }
+        } catch {
+            for item in (try? fm.contentsOfDirectory(atPath: place)) ?? [] where fm.fileExists(atPath: going + "/" + item) {
+                try? fm.removeItem(atPath: place + "/" + item)
+            }
+            for item in (try? fm.contentsOfDirectory(atPath: going)) ?? [] { try? fm.moveItem(atPath: going + "/" + item, toPath: place + "/" + item) }
+            throw error
+        }
+    }
+
     /// As the app opens, before anything else of it starts. Comes back only in a copy that stays where it is.
     static func settle() {
         guard !Check.on else { return }
@@ -53,15 +84,13 @@ enum Home {
         case .open:
             Log.note("opened at \(here): the one at \(place) is opened instead")
         case .install:
-            // Copied by this copy while it runs (it reads its own files; a program left behind it might not be let
-            // into iCloud Drive or Downloads). One running from the place is closed first.
+            // One running from the place is closed first.
             for other in NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "")
             where other.processIdentifier != ProcessInfo.processInfo.processIdentifier {
                 other.forceTerminate()
             }
-            try? FileManager.default.createDirectory(atPath: place, withIntermediateDirectories: true)
-            guard run("/usr/bin/rsync", ["-a", "--delete", here + "/", place + "/"]) else {
-                Log.tell("opened at \(here), and couldn't be copied into \(place): running where it is")
+            do { try copy(here, into: place) } catch {
+                Log.tell("opened at \(here), and couldn't be copied into \(place) (\(error.localizedDescription)): running where it is")
                 return
             }
             _ = run("/usr/bin/xattr", ["-dr", "com.apple.quarantine", place])

@@ -38,7 +38,7 @@ private func app(_ dir: URL, build: Int, comesUp: Bool) {
 
 /// Runs the update of [target] to the build in [new] under /bin/sh, with `open` standing for macOS's: it "opens" a
 /// stand-in app by writing its build in the mark when that app is one that comes up. The update's exit status.
-private func update(in dir: URL, new: URL, target: URL, build: Int, wait: Int = 2) -> Int32 {
+private func update(in dir: URL, new: URL, target: URL, build: Int, wait: Int = 2, kept: URL? = nil) -> Int32 {
     let bin = dir.appendingPathComponent("bin")
     let open = bin.appendingPathComponent("open")
     let mark = dir.appendingPathComponent("opened").path
@@ -49,7 +49,7 @@ private func update(in dir: URL, new: URL, target: URL, build: Int, wait: Int = 
     """, open)
     try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: open.path)
     let script = Settle.update(pid: 2_147_483_646, new: new.path, target: target.path,
-                               kept: dir.appendingPathComponent("before").path, mark: mark,
+                               kept: (kept ?? dir.appendingPathComponent("before")).path, mark: mark,
                                failed: dir.appendingPathComponent("failed").path, build: build, wait: wait)
     let p = Process()
     p.executableURL = URL(fileURLWithPath: "/bin/sh")
@@ -148,6 +148,23 @@ func settleTests() {
             _ = update(in: dir, new: dir.appendingPathComponent("new/not there.app"), target: target, build: 101)
             equal(read(target.appendingPathComponent("Contents/build")), "100", "the build in place")
             equal(read(dir.appendingPathComponent("failed")), "101", "the build written as failed")
+            equal(read(dir.appendingPathComponent("opens")), target.path, "opened once: the one before")
+        }
+    }
+
+    test("Settle update: a build isn't put in when the one before it can't be kept: that one is opened again") {
+        scratch { dir in
+            let target = dir.appendingPathComponent("Applications/Woodruff Watch.app"), new = dir.appendingPathComponent("new/Woodruff Watch.app")
+            app(target, build: 100, comesUp: true)
+            write("old only", target.appendingPathComponent("Contents/gone"))
+            write("100", dir.appendingPathComponent("opened"))
+            app(new, build: 101, comesUp: true)
+            // Nowhere to keep it: the folder it would go in is a file.
+            write("in the way", dir.appendingPathComponent("full"))
+            _ = update(in: dir, new: new, target: target, build: 101, kept: dir.appendingPathComponent("full/before"))
+            equal(read(target.appendingPathComponent("Contents/build")), "100", "the build in place")
+            equal(read(target.appendingPathComponent("Contents/gone")), "old only", "all of it")
+            equal(read(dir.appendingPathComponent("failed")), "101", "the build isn't tried again")
             equal(read(dir.appendingPathComponent("opens")), target.path, "opened once: the one before")
         }
     }
