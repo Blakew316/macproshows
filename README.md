@@ -86,7 +86,9 @@ Two things keep the Mac Pro from being left with an app that can't open, which h
 And one thing keeps such a build from being made: `build.sh` refuses a build that asks macOS, before it starts, for
 anything not on the list of what a build seen open on the Mac Pro asked (`asked.txt`, which says how a line is
 added), and `publish.sh` refuses a build that wasn't compared. Swift's own libraries are checked against the copies
-the app carries.
+the app carries. `Tests/macos12/check.py` reads a build's asks against Apple's own lists for macOS 12, for when a
+line has to be added. The app tells the Mac Studio's log where it is running from as it starts
+("…; running from /Applications/Woodruff Watch.app").
 
 Before a build is published, on the Mac Studio: `Tests/run.sh` (it runs the update's program under `/bin/sh` against
 stand-ins), `Tests/update/run.sh` (a small app with the real `Home.swift` and `Updater.swift` settles into a folder

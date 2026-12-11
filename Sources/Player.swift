@@ -79,11 +79,12 @@ enum Picture {
         set { _ = asItIs; UserDefaults.standard.set(newValue, forKey: "countsFrames") }
     }
 
-    /// A minute after the app starts (main.swift): the Mac Studio's log is told what this Mac is, until it has
-    /// taken it.
+    /// A minute after the app starts (main.swift): the Mac Studio's log is told what this Mac is and where the
+    /// app is running from, until it has taken it. (Where from: on 9 December 2026 a build was running from the
+    /// folder it was unzipped in, with a dead one in Applications, and nothing said so.)
     static func settle() {
         _ = asItIs
-        Log.tell("started on \(machine); screen \(screen) tall", untilTaken: true)
+        Log.tell("started on \(machine); screen \(screen) tall; running from \(Updater.home)", untilTaken: true)
     }
 
     /// The file's track behind one of a playing film's (none while its file isn't read yet).

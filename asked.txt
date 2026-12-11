@@ -12,7 +12,9 @@
 #
 # To add a line: say beside it how it's known that every macOS from 10.13 has that name in that library. "It opens
 # on the Mac Studio" isn't knowing. When it can't be known, the app doesn't ask (it finds the name as it runs,
-# `Core` in Sources/Player.swift, or does without).
+# `Core` in Sources/Player.swift, or does without). Tests/macos12/check.py reads a build's asks against Apple's own
+# lists for a macOS (an SDK's): on 11 December 2026 all 278 that build 101 asks of the libraries listed here were
+# in macOS 12.3's, and build 80's CoreMedia name wasn't. That is Apple's list, not the Mac Pro.
 # sdk 27.2
 library @rpath/libswiftCore.dylib
 library @rpath/libswiftCoreGraphics.dylib
@@ -281,3 +283,5 @@ _OBJC_CLASS_$_NSRunningApplication AppKit
 #
 # Not here, and not to be added without the Mac Pro showing it:
 #   _NSRunLoopCommonModes CoreFoundation, _OBJC_CLASS_$_NSRunLoop CoreFoundation
+#   (Apple's list for macOS 12.3 has both in CoreFoundation, so builds 83 to 96 would likely have opened; none of
+#   them ever ran on the Mac Pro, and the app has no need to ask.)
