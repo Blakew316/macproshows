@@ -4,8 +4,8 @@ A small Netflix-style app for an older Mac (macOS 10.13 High Sierra, Intel): the
 folders in Google Drive, each in its own section, played full screen in Apple's player. Nothing else, and nothing
 shared with the Woodruff apps.
 
-- Build on a Mac with Xcode: `./build.sh` makes `build/Shows.app` (Intel, macOS 10.13 and later). Copy it to the
-  Mac Pro's Applications folder; the first time, right-click it and choose Open.
+- Build on a Mac with Xcode: `./build.sh` makes `build/Shows.app` (Intel, macOS 10.13 and later). "How the Mac Pro
+  gets a build", below, is how it reaches the Mac Pro.
 - Keys: the Google client secret and the TMDB read token are built into the app from `~/Developer/macproshows-keys.txt`
   on the Mac Studio (lines `google.secret=` and `tmdb.key=`), never kept here. Without them, the sign-in page asks for
   the secret.
@@ -60,6 +60,37 @@ takes over by itself, once nobody is watching; a converter started before it cou
 way by `publish.sh`, with each build (`relay/renew.py`). "Nobody is watching" is no film's folder left in the
 converter's cache (`~/Library/Caches/macproshows-relay`): a film's is kept until ten minutes after its last part was
 fetched. The Mac Studio has to be on for converted films only.
+
+## How the Mac Pro gets a build
+
+`./publish.sh` on the Mac Studio hands over the build in `build/`: the converter there serves it, and iCloud Drive
+holds it as "Woodruff Watch for Mac Pro.zip". The app on the Mac Pro looks every ten minutes and as it opens, never
+during a film, and puts a newer build in its own place (`Sources/Updater.swift`).
+
+Two things keep the Mac Pro from being left with an app that can't open, which has happened twice (build 80 on
+9 December 2026, and what was left of it on 11 December):
+
+- **The build before is kept, and put back.** The update keeps the running build beside it
+  (`~/Library/Application Support/Woodruff Watch/before`), puts the new one in and opens it. A build writes its
+  number in `opened` there two seconds after it comes up. If the new one hasn't within two minutes, it is closed, the
+  build before is put back and opened, the new one's number is written in `failed`, and that build isn't taken
+  again: the Mac Pro waits for a newer one and tells the Mac Studio's log
+  ("build N was put in and didn't open here"). `Sources/Settle.swift` is the program that does it.
+- **The app lives in Applications, wherever it was opened.** A copy opened anywhere else (unzipped in iCloud Drive
+  or Downloads) copies itself into Applications, over whatever is there unless that is the same build or a newer
+  one that has come up on this Mac, and that one is opened (`Sources/Home.swift`). So by hand it is: double-click
+  the zip in iCloud Drive, double-click the Woodruff Watch that appears. Nothing is dragged, and nothing else is in
+  the zip to open instead.
+
+And one thing keeps such a build from being made: `build.sh` refuses a build that asks macOS, before it starts, for
+anything not on the list of what a build seen open on the Mac Pro asked (`asked.txt`, which says how a line is
+added), and `publish.sh` refuses a build that wasn't compared. Swift's own libraries are checked against the copies
+the app carries.
+
+Before a build is published, on the Mac Studio: `Tests/run.sh` (it runs the update's program under `/bin/sh` against
+stand-ins), `Tests/update/run.sh` (a small app with the real `Home.swift` and `Updater.swift` settles into a folder
+standing for Applications and is offered a build that opens, one that can't, and another: about two minutes, nothing
+shown), and the app's own launch check (`-check <folder>`), whose `opened` file there has to hold the build's number.
 
 ## How a film is asked of Google Drive
 

@@ -255,9 +255,8 @@ final class PlayerWindow: NSWindowController, NSWindowDelegate {
         view.showsFullScreenToggleButton = true
         w.contentView = view
         ticker = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 10, preferredTimescale: 1), queue: .main) { [weak self] _ in self?.keep() }
-        let look = Timer(timeInterval: 5, repeats: true) { [weak self] _ in self?.stand() }
-        RunLoop.main.add(look, forMode: .common)
-        standTimer = look
+        // (Not put on the run loop by hand: Updater.start says why.)
+        standTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in self?.stand() }
         // Opened by the family: Google is asked for it, whatever it said of it a few minutes ago.
         DriveDoor.shared.letGo(file)
         NotificationCenter.default.addObserver(self, selector: #selector(driveHeard(_:)), name: DriveDoor.heard, object: nil)

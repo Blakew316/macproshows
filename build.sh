@@ -56,6 +56,31 @@ for L in "$OUT"/Contents/Frameworks/libswift*.dylib; do
 done
 rm -f build/asked.txt build/there.txt
 [ "$BAD" = 0 ] || { echo "not built: an older macOS couldn't open this"; exit 1; }
+# The same for macOS's own libraries, where nothing older can be carried along to compare with: everything the app
+# asks of them before it starts has to be on the list of what a build seen open on the Mac Pro asked (asked.txt,
+# which says how a line is added). Which library a name is asked of is the SDK's choice, so the list goes with one
+# SDK; with another, nothing is compared here and publish.sh won't hand the build to the Mac Pro.
+SDK=$(xcrun --show-sdk-version)
+LISTED=$(sed -n 's/^# sdk //p' asked.txt)
+if [ "$SDK" = "$LISTED" ]; then
+  B="$OUT/Contents/MacOS/Shows"
+  { otool -arch x86_64 -l "$B" | awk '/^ *cmd /{ on = ($2 == "LC_LOAD_DYLIB") } on && $1 == "name" { print "library", $2 }'
+    nm -arch x86_64 -m -u "$B" | grep -v "(from libswift" | grep -v "weak external" \
+      | awk '{ for (i = 2; i < NF; i++) if ($i == "(from") print $(i - 1), substr($(i + 1), 1, length($(i + 1)) - 1) }'
+  } | sort -u > build/asks.txt
+  grep -v '^#' asked.txt | grep . | sort -u > build/listed.txt
+  NEW=$(comm -23 build/asks.txt build/listed.txt)
+  rm -f build/asks.txt build/listed.txt
+  if [ -n "$NEW" ]; then
+    echo "asked of macOS before the app starts, and not on the list of what the Mac Pro's macOS is known to have (asked.txt):"
+    echo "$NEW"
+    echo "not built: the Mac Pro might not be able to open this"
+    exit 1
+  fi
+  touch build/compared
+else
+  echo "asked.txt was read with the macOS SDK $LISTED and this is $SDK: what the app asks of macOS isn't compared here"
+fi
 # Ad hoc. (Signing with the team's development certificate made a build macOS killed at launch, "Code Signature
 # Invalid", in build 24; it went back to ad hoc in build 25.)
 codesign --force --deep --sign - "$OUT"

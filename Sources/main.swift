@@ -4,6 +4,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var main: MainWindow?
 
     func applicationDidFinishLaunching(_ n: Notification) {
+        // A copy opened anywhere but Applications goes there and that one is opened: nothing below happens in it.
+        Home.settle()
         buildMenu()
         let m = MainWindow()
         main = m
@@ -23,6 +25,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // What this Mac is (its graphics card, what it decodes) is asked a minute in, after the updater's first
         // look: whatever asking did to the app on some Mac, a newer build would still get in first.
         if !Check.on { DispatchQueue.main.asyncAfter(deadline: .now() + 60) { Picture.settle() } }
+        // This build came up here: the update that brought it puts the one before back when this isn't written.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { Home.cameUp() }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { return true }

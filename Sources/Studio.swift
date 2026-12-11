@@ -134,6 +134,9 @@ enum Log {
         }
     }
 
+    /// Until everything noted so far is written (the app is about to quit).
+    static func wait() { queue.sync {} }
+
     /// Noted here, and told to the Mac Studio's log too (how a film played: `Studio.tell`).
     static func tell(_ words: String, untilTaken: Bool = false) {
         note(words)

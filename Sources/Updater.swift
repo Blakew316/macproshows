@@ -37,9 +37,9 @@ enum Updater {
             // And whenever the app is come back to (a minute apart at most): not the timer alone.
             NotificationCenter.default.addObserver(forName: Notification.Name("NSApplicationDidBecomeActiveNotification"), object: nil, queue: .main) { _ in look() }
         }
-        let t = Timer(timeInterval: 10 * 60, repeats: true) { _ in look() }
-        RunLoop.main.add(t, forMode: .common)
-        timer = t
+        // (Made the way build 82 made it. Put on the run loop by hand, it had the app ask macOS for the run loop's
+        // own names, which no build seen open on the Mac Pro had asked for: build.sh, asked.txt.)
+        timer = Timer.scheduledTimer(withTimeInterval: 10 * 60, repeats: true) { _ in look() }
     }
 
     /// Where this app really is. Opened straight from a download, macOS runs it from a read-only copy elsewhere
@@ -65,6 +65,8 @@ enum Updater {
             return
         }
         began = Date()
+        // (A zip named by hand is the only place looked: Tests/update/run.sh.)
+        if UserDefaults.standard.string(forKey: "updateZip") != nil { fromCloud(); return }
         // The Mac Studio at home; else the Mac Studio from anywhere (Tailscale Funnel, behind the remote's key);
         // else iCloud Drive.
         func outside() {
@@ -97,7 +99,7 @@ enum Updater {
             guard (resp as? HTTPURLResponse)?.statusCode == 200,
                   let j = data.flatMap({ try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }) ?? nil,
                   let build = j["build"] as? Int else { Log.note("no version from \(base)"); then(false); return }
-            guard build > current else { finish(); then(true); return }
+            guard Settle.takes(build, current: current, failed: Home.failed) else { finish(); then(true); return }
             Log.note("build \(build) is ready at \(base); downloading")
             session.downloadTask(with: ask("/download")) { file, resp, _ in
                 guard (resp as? HTTPURLResponse)?.statusCode == 200, let file = file else { Log.note("the download failed"); then(false); return }
@@ -158,23 +160,27 @@ enum Updater {
         let info = NSDictionary(contentsOf: app.appendingPathComponent("Contents/Info.plist"))
         let build = Int(info?["CFBundleVersion"] as? String ?? "") ?? 0
         guard build > current else { Log.note("the build there is \(build): nothing newer"); return false }
+        guard Settle.takes(build, current: current, failed: Home.failed) else {
+            Log.note("build \(build) didn't open here before: waiting for a newer one"); return false
+        }
         DispatchQueue.main.async { install(app.path, build: build) }
         return true
     }
 
-    /// Puts [newApp] in this app's place once this one has quit, and opens it.
+    /// Puts [newApp] in this app's place once this one has quit, and opens it. This build is kept beside it first,
+    /// and put back if the new one hasn't said it came up within two minutes (`Settle.update`, `Home.cameUp`):
+    /// a build that can't open here no longer leaves this Mac with nothing that can fetch a better one.
     private static func install(_ newApp: String, build: Int) {
         began = nil
         guard !busy() else { Log.tell("a film is playing: build \(build) goes in once it has closed"); return }
         Log.tell("installing build \(build) and opening it again")
-        let target = home
-        let pid = ProcessInfo.processInfo.processIdentifier
-        func q(_ s: String) -> String { return "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
+        try? FileManager.default.createDirectory(at: Home.support, withIntermediateDirectories: true)
+        let wait = UserDefaults.standard.integer(forKey: "updateWait")
         // (Without the download mark, macOS opens it where it is from now on, so it can update itself again.)
-        // The new app's contents copied over the old in place (the folder itself stays, so the Dock keeps its icon;
-        // deleting and moving it in left a question mark there).
-        let script = "while kill -0 \(pid) 2>/dev/null; do sleep 0.3; done; /usr/bin/rsync -a --delete \(q(newApp + "/")) \(q(target + "/")) && "
-            + "xattr -dr com.apple.quarantine \(q(target)); open \(q(target))"
+        let script = Settle.update(pid: ProcessInfo.processInfo.processIdentifier, new: newApp, target: home,
+                                   kept: Home.kept, mark: Home.mark, failed: Home.failedMark, build: build,
+                                   wait: wait > 0 ? wait : 120)
+        func q(_ s: String) -> String { return Settle.q(s) }
         let p = Process()
         p.launchPath = "/bin/sh"
         p.arguments = ["-c", "nohup sh -c \(q(script)) >/dev/null 2>&1 &"]

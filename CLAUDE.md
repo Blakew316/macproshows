@@ -21,6 +21,21 @@ build 96.
   stand-in and against a real Google server. Both pass before anything is published.
 - Anything new here that reads a film from Drive gets its own count of what it asks before its first release.
 
+## A build that can't open
+
+Twice the Mac Pro was left with an app that couldn't open and nothing to fetch a better one: build 80 died before it
+started (9 December 2026), and the build sent to mend it was run from where it was unzipped, so the dead one stayed
+in Applications and was what opened after a restart (11 December). `README.md`, "How the Mac Pro gets a build", has
+what stops both now.
+
+- `asked.txt` is the list of what the app may ask of macOS before it starts. A line is added only with how it's
+  known that the Mac Pro's macOS has it. Opening on the Mac Studio isn't knowing: its macOS is newer.
+- Nothing is published before `Tests/update/run.sh` passes on the Mac Studio and the launch check's `opened` file
+  holds the build's number. Every build has to go on writing that mark (`Home.cameUp`): the update before it puts
+  the older build back when it isn't written.
+- Whatever is handed to the owner to open by hand holds one thing to open, and it's the app. Say where the Mac Pro
+  is running from only from what it reports, not from what it was told to do.
+
 ## Saying a fix is done
 
 - Tests show the code does what it should. Only the Mac Pro shows it's fixed. Say which has been seen.
@@ -29,5 +44,5 @@ build 96.
   times…"). Read it before saying which build the Mac Pro is on.
 - Builds before 96 look for an update only as the app opens; from 96 on, every ten minutes and never during a film.
 - Nobody logs in to the Mac Pro or types commands there, and the owner isn't asked to. The app's own update is the
-  only way a build gets there.
+  only way a build gets there; when no app there can open, it is the zip in iCloud Drive, opened by the owner once.
 - The keys are in `/Users/blake/Developer/macproshows-keys.txt` on the Mac Studio only: never in git, never repeated.
