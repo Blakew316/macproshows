@@ -3,6 +3,9 @@
 # by itself (Sources/Updater.swift). Run after ./build.sh on the Mac Studio.
 set -e
 cd "$(dirname "$0")"
+# Only a build whose asks of macOS were compared with what the Mac Pro's macOS is known to have (build.sh,
+# asked.txt): one that asks for more can die there before it starts.
+[ -f build/compared ] || { echo "not published: this build's asks of macOS weren't compared with asked.txt (build.sh says why)"; exit 1; }
 # The converter running here takes a newer relay.py by itself. One started before it could is started again by this,
 # in the background, once it isn't converting a film (relay/renew.py); nothing happens when it's up to date. Before
 # the build is handed over, so the Mac Pro isn't fetching it from the converter at that moment.

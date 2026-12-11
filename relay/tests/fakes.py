@@ -36,7 +36,7 @@ class Meeting:
             del remote.queue[:]
             remote.replies.clear()
             remote.state.update({"value": {}, "library": {"movies": [], "shows": []}, "seen": 0.0, "asked": 0.0,
-                                 "version": 0, "lan": []})
+                                 "version": 0, "lan": [], "told": ""})
             # The meeting point's state is the module's own, shared by every Meeting: a stream left open by the test
             # before would go on taking this one's commands. A newer stream number ends it, as a newer stream does.
             remote.state["stream"] += 1

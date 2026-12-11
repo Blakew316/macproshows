@@ -5,6 +5,7 @@ Run from the repository: python3 -m unittest discover -s relay/tests
 """
 import os
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
@@ -90,6 +91,39 @@ class Deciding(unittest.TestCase):
     def test_what_cannot_be_told_is_not_stale(self):
         self.assertFalse(renew.stale(began=None, changed=2000.0))
         self.assertFalse(renew.stale(began=1000.0, changed=None))
+
+
+class Watched(unittest.TestCase):
+    """A film the converter holds for someone is a folder in its cache, whether or not ffmpeg still runs."""
+
+    def test_a_folder_in_the_cache_is_a_film_someone_has(self):
+        with tempfile.TemporaryDirectory() as root:
+            os.mkdir(os.path.join(root, "0123456789ab"))
+            self.assertTrue(renew.watched(root))
+
+    def test_an_empty_cache_is_nobody(self):
+        with tempfile.TemporaryDirectory() as root:
+            self.assertFalse(renew.watched(root))
+
+    def test_a_stray_file_is_not_a_film(self):
+        with tempfile.TemporaryDirectory() as root:
+            open(os.path.join(root, ".DS_Store"), "w").close()
+            self.assertFalse(renew.watched(root))
+
+    def test_a_cache_that_is_not_there_cannot_be_told(self):
+        with tempfile.TemporaryDirectory() as root:
+            self.assertIsNone(renew.watched(os.path.join(root, "gone")))
+
+    def test_a_film_held_is_busy_though_its_ffmpeg_has_ended(self):
+        # ffmpeg finishes a film long before it's watched to the end: only the folder says someone still has it.
+        with tempfile.TemporaryDirectory() as root:
+            os.mkdir(os.path.join(root, "0123456789ab"))
+            kept = renew.ROOT
+            renew.ROOT = root
+            try:
+                self.assertTrue(renew.busy(977))
+            finally:
+                renew.ROOT = kept
 
 
 class Waiting(unittest.TestCase):

@@ -202,6 +202,72 @@ class Queue(MeetingCase):
         self.assertEqual(result["answer"][2], [{"file": "f1"}])
 
 
+class Record(MeetingCase):
+    """What the log keeps for when the Mac Pro's screen shows nothing: nobody logs in to the Mac Pro to look."""
+
+    def said(self):
+        return [line.split(" ", 2)[2] for line in self.meeting.logged()
+                if "the Mac Pro says" in line or "to the Mac Pro" in line or "asked of the Mac Pro" in line]
+
+    def test_the_log_has_the_macs_own_word_of_its_display_once_for_each_change(self):
+        mac = self.mac()
+        mac.state(build=82, asleep=False, locked=False, screens=["SNY 1920\u00d71080 60 Hz"])
+        mac.state(build=82, asleep=False, locked=False, screens=["SNY 1920\u00d71080 60 Hz"], pos=12)
+        mac.state(build=82, asleep=True, locked=True, screens=[], womp=True)
+        mac.state(build=82, asleep=True, locked=True, screens=[], womp=False)
+        self.assertEqual(self.said(), ["the Mac Pro says: build 82, display lit, unlocked, sees SNY 1920\u00d71080 60 Hz",
+                                       "the Mac Pro says: build 82, display dark, locked, sees no screen, wakes for the network",
+                                       "the Mac Pro says: build 82, display dark, locked, sees no screen, doesn't wake for the network"])
+
+    def test_an_older_app_that_says_nothing_of_its_screens_has_that_said(self):
+        mac = self.mac()
+        mac.state(build=60, asleep=False, locked=False)
+        self.assertEqual(self.said(), ["the Mac Pro says: build 60, display lit, unlocked, doesn't say which screens it sees"])
+
+    def test_what_a_screen_calls_itself_stays_on_one_line_of_the_log(self):
+        mac = self.mac()
+        mac.state(build=82, screens=["SNY\n2026-01-01 00:00:00 the Mac Pro is here", 7, "x" * 90])
+        lines = self.meeting.logged()
+        self.assertEqual(len([line for line in lines if "the Mac Pro says" in line]), 1, lines)
+        self.assertEqual(len([line for line in lines if line.endswith("the Mac Pro is here")]), 1, lines)
+        self.assertIn("x" * 40, lines[-1])
+        self.assertNotIn("x" * 41, lines[-1])
+
+    def test_the_log_says_a_display_command_was_asked_and_handed_on_by_name_only(self):
+        mac = self.mac()
+        mac.state()
+        self.meeting.http("POST", "/phone/cmd", {"batch": [{"op": "displayWake"}, {"op": "move", "dx": 1, "dy": 1},
+                                                           {"op": "unlock", "password": "hunter2"}]})
+        self.assertEqual(len(mac.commands(wait=2, count=3)), 3)
+        self.assertEqual(self.said(), ["asked of the Mac Pro: displayWake", "asked of the Mac Pro: unlock",
+                                       "handed to the Mac Pro: displayWake", "handed to the Mac Pro: unlock"])
+        text = "\n".join(self.meeting.logged())
+        self.assertNotIn("hunter2", text)
+        self.assertNotIn("move", text)
+
+    def test_the_log_says_when_a_display_command_found_no_mac(self):
+        self.meeting.http("POST", "/phone/cmd", {"op": "displayWake"})
+        self.assertEqual(self.said(), ["asked of the Mac Pro: displayWake, which isn't there: not kept"])
+
+    def test_the_log_says_when_a_display_command_waited_too_long_to_be_handed_on(self):
+        remote.ONLINE = 30
+        self.meeting.http("POST", "/mac/state", {"playing": False, "proto": 2})
+        self.meeting.http("POST", "/phone/cmd", {"op": "displayWake"})
+        time.sleep(2.7)
+        mac = self.mac()
+        self.assertEqual(mac.commands(wait=0.5), [])
+        text = "\n".join(self.meeting.logged())
+        self.assertRegex(text, r"too old to hand to the Mac Pro \(2\.\d s\): displayWake")
+        self.assertNotIn("handed to the Mac Pro: displayWake", text)
+
+    def test_a_command_with_no_name_to_speak_of_breaks_nothing(self):
+        mac = self.mac()
+        mac.state()
+        self.meeting.http("POST", "/phone/cmd", {"batch": [{"op": ["wake"]}, {"op": None}, "wake", {"op": "toggle"}]})
+        self.assertIn({"op": "toggle"}, mac.commands(wait=2, count=3))
+        self.assertEqual(self.said(), [])
+
+
 class Key(MeetingCase):
     def test_nothing_is_answered_without_the_key(self):
         for method, path in (("GET", "/phone/state"), ("GET", "/mac/stream"), ("POST", "/phone/cmd"), ("POST", "/mac/state"),

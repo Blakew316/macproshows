@@ -1,0 +1,287 @@
+# What the app may ask of macOS's own libraries before it has started, and of which library: build.sh refuses a
+# build that asks for anything else. An app that asks a library for something that library doesn't hold on the Mac
+# Pro's macOS dies before a line of it runs, so it can't fetch a better build, and opening it on the Mac Studio
+# (a newer macOS) can't show it. Build 80 did exactly that with CoreMedia's names (9 December 2026); builds 83 to 96
+# asked CoreFoundation for the run loop's names, which nobody had seen the Mac Pro's macOS hand over.
+#
+# The first part is everything build 82 asks. Build 82 was seen open on the Mac Pro (macOS 12.7.6) on 9 December
+# 2026 and ran there for two days. Read with `nm -m -u` from that build made again with the SDK named below (which
+# library a name is asked of is the SDK's choice: with another SDK the list has to be read again, and build.sh says
+# so instead of comparing). What is asked weakly isn't listed: an app opens without it. Swift's own libraries
+# aren't listed either: build.sh checks those against the copies the app carries.
+#
+# To add a line: say beside it how it's known that every macOS from 10.13 has that name in that library. "It opens
+# on the Mac Studio" isn't knowing. When it can't be known, the app doesn't ask (it finds the name as it runs,
+# `Core` in Sources/Player.swift, or does without). Tests/macos12/check.py reads a build's asks against Apple's own
+# lists for a macOS (an SDK's): on 11 December 2026 all 278 that build 101 asks of the libraries listed here were
+# in macOS 12.3's, and build 80's CoreMedia name wasn't. That is Apple's list, not the Mac Pro.
+# sdk 27.2
+library @rpath/libswiftCore.dylib
+library @rpath/libswiftCoreGraphics.dylib
+library @rpath/libswiftCoreMedia.dylib
+library @rpath/libswiftDarwin.dylib
+library @rpath/libswiftDispatch.dylib
+library @rpath/libswiftFoundation.dylib
+library @rpath/libswiftObjectiveC.dylib
+library /System/Library/Frameworks/AppKit.framework/Versions/C/AppKit
+library /System/Library/Frameworks/AVFoundation.framework/Versions/A/AVFoundation
+library /System/Library/Frameworks/AVKit.framework/Versions/A/AVKit
+library /System/Library/Frameworks/CFNetwork.framework/Versions/A/CFNetwork
+library /System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation
+library /System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics
+library /System/Library/Frameworks/Foundation.framework/Versions/C/Foundation
+library /System/Library/Frameworks/IOKit.framework/Versions/A/IOKit
+library /System/Library/Frameworks/Metal.framework/Versions/A/Metal
+library /System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore
+library /System/Library/Frameworks/Security.framework/Versions/A/Security
+library /System/Library/Frameworks/SystemConfiguration.framework/Versions/A/SystemConfiguration
+library /System/Library/Frameworks/VideoToolbox.framework/Versions/A/VideoToolbox
+library /usr/lib/libc++.1.dylib
+library /usr/lib/libobjc.A.dylib
+library /usr/lib/libSystem.B.dylib
+___bzero libSystem
+___cxa_atexit libSystem
+___cxa_guard_acquire libc++
+___cxa_guard_release libc++
+___stack_chk_fail libSystem
+___stack_chk_guard libSystem
+__Block_copy libSystem
+__Block_release libSystem
+__dyld_register_func_for_add_image libSystem
+__NSConcreteGlobalBlock libSystem
+__NSConcreteStackBlock libSystem
+__objc_empty_cache libobjc
+__ZdlPv libc++
+__Znwm libc++
+_abort libSystem
+_accept libSystem
+_AVMediaTypeAudio AVFoundation
+_AVMediaTypeVideo AVFoundation
+_bind libSystem
+_CC_SHA256 libSystem
+_CGBeginDisplayConfiguration CoreGraphics
+_CGCancelDisplayConfiguration CoreGraphics
+_CGCompleteDisplayConfiguration CoreGraphics
+_CGConfigureDisplayWithDisplayMode CoreGraphics
+_CGDisplayCopyAllDisplayModes CoreGraphics
+_CGDisplayCopyDisplayMode CoreGraphics
+_CGDisplayIsAsleep CoreGraphics
+_CGDisplayModeGetHeight CoreGraphics
+_CGDisplayModeGetIOFlags CoreGraphics
+_CGDisplayModeGetPixelWidth CoreGraphics
+_CGDisplayModeGetRefreshRate CoreGraphics
+_CGDisplayModeGetWidth CoreGraphics
+_CGDisplayModeIsUsableForDesktopGUI CoreGraphics
+_CGDisplayModelNumber CoreGraphics
+_CGDisplayPixelsHigh CoreGraphics
+_CGDisplayPixelsWide CoreGraphics
+_CGDisplayVendorNumber CoreGraphics
+_CGGetOnlineDisplayList CoreGraphics
+_CGMainDisplayID CoreGraphics
+_CGRectContainsPoint CoreGraphics
+_CGRectGetHeight CoreGraphics
+_CGRectGetMidX CoreGraphics
+_CGRectGetMinX CoreGraphics
+_CGRectGetMinY CoreGraphics
+_CGRectGetWidth CoreGraphics
+_CGRestorePermanentDisplayConfiguration CoreGraphics
+_CGSessionCopyCurrentDictionary CoreGraphics
+_CGSizeApplyAffineTransform CoreGraphics
+_close libSystem
+_connect libSystem
+_dispatch_once libSystem
+_dispatch_once_f libSystem
+_dispatch_sync libSystem
+_dlopen libSystem
+_dlsym libSystem
+_free libSystem
+_freeaddrinfo libSystem
+_getaddrinfo libSystem
+_getsectiondata libSystem
+_getsockname libSystem
+_getsockopt libSystem
+_inet_addr libSystem
+_IOIteratorNext IOKit
+_IOObjectRelease IOKit
+_IOServiceGetMatchingServices IOKit
+_IOServiceMatching IOKit
+_IOServiceRequestProbe IOKit
+_kCAGravityResizeAspectFill QuartzCore
+_kCATransitionFade QuartzCore
+_kSecAttrAccount Security
+_kSecAttrService Security
+_kSecClass Security
+_kSecClassGenericPassword Security
+_kSecMatchLimit Security
+_kSecMatchLimitOne Security
+_kSecRandomDefault Security
+_kSecReturnData Security
+_kSecValueData Security
+_listen libSystem
+_malloc libSystem
+_malloc_size libSystem
+_memcmp libSystem
+_memcpy libSystem
+_memmove libSystem
+_memset libSystem
+_memset_s libSystem
+_MTLCreateSystemDefaultDevice Metal
+_NSApp AppKit
+_NSAppearanceNameVibrantDark AppKit
+_NSApplicationDidBecomeActiveNotification AppKit
+_NSApplicationDidResignActiveNotification AppKit
+_NSFileModificationDate Foundation
+_NSFileSize Foundation
+_NSFontAttributeName AppKit
+_NSFontWeightBold AppKit
+_NSFontWeightHeavy AppKit
+_NSFontWeightLight AppKit
+_NSFontWeightMedium AppKit
+_NSFontWeightRegular AppKit
+_NSFontWeightSemibold AppKit
+_NSForegroundColorAttributeName AppKit
+_NSParagraphStyleAttributeName AppKit
+_NSUnderlineColorAttributeName AppKit
+_NSUnderlineStyleAttributeName AppKit
+_NSWorkspaceDidWakeNotification AppKit
+_NSWorkspaceScreensDidSleepNotification AppKit
+_NSWorkspaceScreensDidWakeNotification AppKit
+_objc_allocWithZone libobjc
+_objc_autoreleaseReturnValue libobjc
+_OBJC_CLASS_$_AVPlayer AVFoundation
+_OBJC_CLASS_$_AVPlayerItem AVFoundation
+_OBJC_CLASS_$_AVPlayerItemAccessLogEvent AVFoundation
+_OBJC_CLASS_$_AVPlayerItemTrack AVFoundation
+_OBJC_CLASS_$_AVPlayerView AVKit
+_OBJC_CLASS_$_AVURLAsset AVFoundation
+_OBJC_CLASS_$_CAGradientLayer QuartzCore
+_OBJC_CLASS_$_CATransition QuartzCore
+_OBJC_CLASS_$_NSAlert AppKit
+_OBJC_CLASS_$_NSAnimationContext AppKit
+_OBJC_CLASS_$_NSAppearance AppKit
+_OBJC_CLASS_$_NSAppleScript Foundation
+_OBJC_CLASS_$_NSApplication AppKit
+_OBJC_CLASS_$_NSArray CoreFoundation
+_OBJC_CLASS_$_NSAttributedString Foundation
+_OBJC_CLASS_$_NSBezierPath AppKit
+_OBJC_CLASS_$_NSBundle Foundation
+_OBJC_CLASS_$_NSButton AppKit
+_OBJC_CLASS_$_NSCache CoreFoundation
+_OBJC_CLASS_$_NSColor AppKit
+_OBJC_CLASS_$_NSCondition Foundation
+_OBJC_CLASS_$_NSCursor AppKit
+_OBJC_CLASS_$_NSDateFormatter Foundation
+_OBJC_CLASS_$_NSDictionary CoreFoundation
+_OBJC_CLASS_$_NSDistributedNotificationCenter Foundation
+_OBJC_CLASS_$_NSEvent AppKit
+_OBJC_CLASS_$_NSFileHandle Foundation
+_OBJC_CLASS_$_NSFileManager Foundation
+_OBJC_CLASS_$_NSFont AppKit
+_OBJC_CLASS_$_NSGradient AppKit
+_OBJC_CLASS_$_NSHTTPURLResponse CFNetwork
+_OBJC_CLASS_$_NSImage AppKit
+_OBJC_CLASS_$_NSImageView AppKit
+_OBJC_CLASS_$_NSJSONSerialization Foundation
+_OBJC_CLASS_$_NSLock Foundation
+_OBJC_CLASS_$_NSMenu AppKit
+_OBJC_CLASS_$_NSMenuItem AppKit
+_OBJC_CLASS_$_NSMutableParagraphStyle AppKit
+_OBJC_CLASS_$_NSNotificationCenter Foundation
+_OBJC_CLASS_$_NSNumber Foundation
+_OBJC_CLASS_$_NSObject libobjc
+_OBJC_CLASS_$_NSOperationQueue Foundation
+_OBJC_CLASS_$_NSPipe Foundation
+_OBJC_CLASS_$_NSProcessInfo Foundation
+_OBJC_CLASS_$_NSScreen AppKit
+_OBJC_CLASS_$_NSScrollView AppKit
+_OBJC_CLASS_$_NSSecureTextField AppKit
+_OBJC_CLASS_$_NSShadow AppKit
+_OBJC_CLASS_$_NSTask Foundation
+_OBJC_CLASS_$_NSTextField AppKit
+_OBJC_CLASS_$_NSTextView AppKit
+_OBJC_CLASS_$_NSThread Foundation
+_OBJC_CLASS_$_NSTimer CoreFoundation
+_OBJC_CLASS_$_NSTrackingArea AppKit
+_OBJC_CLASS_$_NSURLSession CFNetwork
+_OBJC_CLASS_$_NSURLSessionConfiguration CFNetwork
+_OBJC_CLASS_$_NSUserDefaults CoreFoundation
+_OBJC_CLASS_$_NSValue Foundation
+_OBJC_CLASS_$_NSView AppKit
+_OBJC_CLASS_$_NSWindow AppKit
+_OBJC_CLASS_$_NSWindowController AppKit
+_OBJC_CLASS_$_NSWorkspace AppKit
+_OBJC_CLASS_$_OS_dispatch_queue libSystem
+_OBJC_CLASS_$_OS_dispatch_source libSystem
+_objc_getClass libobjc
+_objc_lookUpClass libobjc
+_OBJC_METACLASS_$_NSButton AppKit
+_OBJC_METACLASS_$_NSObject libobjc
+_OBJC_METACLASS_$_NSView AppKit
+_OBJC_METACLASS_$_NSWindowController AppKit
+_objc_msgSend libobjc
+_objc_msgSend_stret libobjc
+_objc_msgSendSuper2 libobjc
+_objc_release libobjc
+_objc_retain libobjc
+_objc_retainAutoreleasedReturnValue libobjc
+_poll libSystem
+_posix_memalign libSystem
+_pthread_cond_broadcast libSystem
+_pthread_cond_destroy libSystem
+_pthread_cond_init libSystem
+_pthread_cond_signal libSystem
+_pthread_cond_wait libSystem
+_pthread_getspecific libSystem
+_pthread_mutex_destroy libSystem
+_pthread_mutex_init libSystem
+_pthread_mutex_lock libSystem
+_pthread_mutex_trylock libSystem
+_pthread_mutex_unlock libSystem
+_pthread_mutexattr_destroy libSystem
+_pthread_mutexattr_init libSystem
+_pthread_mutexattr_settype libSystem
+_pthread_rwlock_destroy libSystem
+_pthread_rwlock_init libSystem
+_pthread_rwlock_rdlock libSystem
+_pthread_rwlock_tryrdlock libSystem
+_pthread_rwlock_trywrlock libSystem
+_pthread_rwlock_unlock libSystem
+_pthread_rwlock_wrlock libSystem
+_pthread_setspecific libSystem
+_realloc libSystem
+_recv libSystem
+_SCDynamicStoreCopyLocalHostName SystemConfiguration
+_SecItemAdd Security
+_SecItemCopyMatching Security
+_SecItemDelete Security
+_SecRandomCopyBytes Security
+_send libSystem
+_setsockopt libSystem
+_shutdown libSystem
+_socket libSystem
+_strcmp libSystem
+_strlen libSystem
+_sysctlbyname libSystem
+_VTIsHardwareDecodeSupported VideoToolbox
+dyld_stub_binder libSystem
+
+# Asked since build 82.
+# libSystem's own, in every macOS since 10.6 or before:
+_dispatch_group_create libSystem
+_dispatch_group_enter libSystem
+_dispatch_group_leave libSystem
+_dispatch_semaphore_create libSystem
+_exit libSystem
+_signal libSystem
+# AVFoundation's classes since 10.8 and 10.9, asked of AVFoundation as AVPlayer and AVPlayerItemAccessLogEvent are:
+_OBJC_CLASS_$_AVMediaSelectionOption AVFoundation
+_OBJC_CLASS_$_AVPlayerItemErrorLogEvent AVFoundation
+# Foundation's since 10.3 (and what CoreFoundation holds, Foundation hands on):
+_OBJC_CLASS_$_NSError Foundation
+# AppKit's since 10.6:
+_OBJC_CLASS_$_NSRunningApplication AppKit
+#
+# Not here, and not to be added without the Mac Pro showing it:
+#   _NSRunLoopCommonModes CoreFoundation, _OBJC_CLASS_$_NSRunLoop CoreFoundation
+#   (Apple's list for macOS 12.3 has both in CoreFoundation, so builds 83 to 96 would likely have opened; none of
+#   them ever ran on the Mac Pro, and the app has no need to ask.)

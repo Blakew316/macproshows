@@ -12,13 +12,39 @@ enum Google {
     /// What's kept for this client (a secret typed in, the sign-in): kept under its id, so a new client starts clean.
     private static var tag: String { return String(clientID.prefix(24)) }
     static var secret: String? { BuiltIn.get("google.secret") ?? Keychain.get("google.secret.\(tag)") }
-    static var signedIn: Bool { Keychain.get("google.refresh.\(tag)") != nil }
+    static var signedIn: Bool { kept() != nil }
     static func keepSecret(_ s: String) { Keychain.set(s, for: "google.secret.\(tag)") }
 
     private static var access: String?
     private static var expires = Date.distantPast
-    private static var waiting: [(Result<String, Error>) -> Void] = []
+    private static var waiting: [(Result<Token, Error>) -> Void] = []
+    /// Each ask of Google for a new token has its number: an answer that comes after it was given up on changes
+    /// nothing for those waiting on the next.
+    private static var round = 0
+    /// The lasting sign-in, read from the keychain once and kept while the app is open: the hourly renewal doesn't
+    /// wait on the keychain.
+    private static var lasting: String?
     private static let lock = NSLock()
+
+    /// A token, and when Google stops taking it.
+    struct Token { let text: String; let ends: Date }
+
+    /// Google's own line, with its own patience: a renewal waits behind nothing else the app asks for, and one that
+    /// hangs is given up in seconds.
+    private static let session: URLSession = {
+        let c = URLSessionConfiguration.ephemeral
+        c.timeoutIntervalForRequest = 20
+        c.timeoutIntervalForResource = 40
+        return URLSession(configuration: c)
+    }()
+
+    private static func kept() -> String? {
+        lock.lock(); let have = lasting; lock.unlock()
+        if let h = have { return h }
+        let read = Keychain.get("google.refresh.\(tag)")
+        lock.lock(); lasting = read; lock.unlock()
+        return read
+    }
 
     struct Failure: LocalizedError {
         let text: String
@@ -28,7 +54,7 @@ enum Google {
 
     static func signOut() {
         Keychain.set(nil, for: "google.refresh.\(tag)")
-        lock.lock(); access = nil; expires = .distantPast; lock.unlock()
+        lock.lock(); access = nil; expires = .distantPast; lasting = nil; lock.unlock()
     }
 
     // MARK: Signing in
@@ -69,6 +95,7 @@ enum Google {
                     case .success(let j):
                         guard let refresh = j["refresh_token"] as? String else { done(Failure("Google gave no lasting sign-in. Try again.")); return }
                         Keychain.set(refresh, for: "google.refresh.\(tag)")
+                        lock.lock(); lasting = refresh; lock.unlock()
                         keep(j)
                         done(nil)
                     }
@@ -82,25 +109,73 @@ enum Google {
 
     /// A token good for at least a minute more; [done] is called on the main thread.
     static func token(_ done: @escaping (Result<String, Error>) -> Void) {
+        token(atLeast: 60) { done($0.map { $0.text }) }
+    }
+
+    /// A token good for at least [life] seconds more, and when it ends; [done] is called on the main thread. A film
+    /// asks for most of the hour: its token is fixed in it as it opens.
+    static func token(atLeast life: TimeInterval, _ done: @escaping (Result<Token, Error>) -> Void) {
         lock.lock()
-        if let a = access, expires.timeIntervalSinceNow > 60 { lock.unlock(); DispatchQueue.main.async { done(.success(a)) }; return }
-        waiting.append(done)
-        let first = waiting.count == 1
-        lock.unlock()
-        guard first else { return }
-        guard let refresh = Keychain.get("google.refresh.\(tag)"), let secret = secret else {
-            finish(.failure(Failure("Not signed in to Google.")))
+        if let a = access, expires.timeIntervalSinceNow > life {
+            let t = Token(text: a, ends: expires)
+            lock.unlock()
+            DispatchQueue.main.async { done(.success(t)) }
             return
         }
+        waiting.append(done)
+        let first = waiting.count == 1
+        if first { round += 1 }
+        let mine = round
+        lock.unlock()
+        guard first else { return }
+        guard let refresh = kept(), let secret = secret else {
+            finish(.failure(Failure("Not signed in to Google.")), mine)
+            return
+        }
+        // No answer in three quarters of a minute: those waiting are told so, and the next ask starts afresh. (An
+        // ask that never came back would leave every later one waiting behind it: no film could open, or go on past
+        // its hour, until the app was opened again.)
+        DispatchQueue.global().asyncAfter(deadline: .now() + 45) { finish(.failure(Failure("Google didn't answer.")), mine) }
         post(["refresh_token": refresh, "client_id": clientID, "client_secret": secret, "grant_type": "refresh_token"]) { result in
             switch result {
-            case .failure(let e): finish(.failure(e))
+            case .failure(let e): finish(.failure(e), mine)
             case .success(let j):
                 keep(j)
-                lock.lock(); let a = access; lock.unlock()
-                finish(a.map { .success($0) } ?? .failure(Failure("Google sent no token.")))
+                lock.lock(); let t = access.map { Token(text: $0, ends: expires) }; lock.unlock()
+                finish(t.map { .success($0) } ?? .failure(Failure("Google sent no token.")), mine)
             }
         }
+    }
+
+    /// A token for a film's next piece (DriveDoor), good for a few minutes more. For the door's own threads only:
+    /// it waits here. [again]: Google turned the last one down, so a new one. nil when there's none to be had
+    /// (nobody signed in, or Google can't be reached).
+    ///
+    /// It never waits for the main thread. `token` answers there, and a main thread that was itself waiting for
+    /// the film (the player asked something of it that needs the film's first bytes) would wait for this, and
+    /// this for it. So the token that's kept is read here as it is, and a new one as soon as Google has sent it.
+    static func forPiece(again: Bool) -> String? {
+        if again { dropToken() }
+        func good() -> String? {
+            lock.lock(); defer { lock.unlock() }
+            if let a = access, expires.timeIntervalSinceNow > 5 * 60 { return a }
+            return nil
+        }
+        if let t = good() { return t }
+        let waitFor = DispatchSemaphore(value: 0)
+        let box = NSLock()
+        var text: String?
+        token(atLeast: 5 * 60) { r in
+            if case .success(let t) = r { box.lock(); text = t.text; box.unlock() }
+            waitFor.signal()
+        }
+        let end = Date().addingTimeInterval(50)
+        while Date() < end {
+            if waitFor.wait(timeout: .now() + 0.25) == .success { break }
+            if let t = good() { return t }
+        }
+        box.lock(); defer { box.unlock() }
+        return text ?? good()
     }
 
     /// Forgets the token now (Google turned it down): the next ask gets a new one.
@@ -108,8 +183,12 @@ enum Google {
         lock.lock(); access = nil; expires = .distantPast; lock.unlock()
     }
 
-    private static func finish(_ r: Result<String, Error>) {
-        lock.lock(); let all = waiting; waiting = []; lock.unlock()
+    private static func finish(_ r: Result<Token, Error>, _ mine: Int) {
+        lock.lock()
+        guard mine == round else { lock.unlock(); return }
+        let all = waiting
+        waiting = []
+        lock.unlock()
         DispatchQueue.main.async { all.forEach { $0(r) } }
     }
 
@@ -127,13 +206,17 @@ enum Google {
         allowed.insert(charactersIn: "-._~")
         r.httpBody = form.map { "\($0.key)=\($0.value.addingPercentEncoding(withAllowedCharacters: allowed) ?? "")" }
             .joined(separator: "&").data(using: .utf8)
-        URLSession.shared.dataTask(with: r) { data, resp, err in
+        r.timeoutInterval = 20
+        session.dataTask(with: r) { data, resp, err in
             if let err = err { done(.failure(err)); return }
             let j = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? nil
             let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
             guard code == 200, let json = j else {
                 let why = (j?["error_description"] as? String) ?? (j?["error"] as? String) ?? "HTTP \(code)"
-                if (j?["error"] as? String) == "invalid_grant" { Keychain.set(nil, for: "google.refresh.\(tag)") }
+                if (j?["error"] as? String) == "invalid_grant" {
+                    Keychain.set(nil, for: "google.refresh.\(tag)")
+                    lock.lock(); lasting = nil; lock.unlock()
+                }
                 done(.failure(Failure("Google turned down the sign-in: \(why)")))
                 return
             }

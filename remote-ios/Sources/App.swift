@@ -116,6 +116,19 @@ struct StatusChip: View {
         .sheet(isPresented: $showing) {
             MacProSheet(reach: hub.reach).environmentObject(hub).environmentObject(keyboard)
         }
+        // (Asked from the chip with the button beside it only: there's one on every page.)
+        .confirmationDialog("The Mac Pro doesn't see the TV", isPresented: wake ? $keyboard.napOffered : .constant(false),
+                            titleVisibility: .visible) {
+            Button("Sleep and Wake") { keyboard.napDisplay() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("With the TV on and set to the Mac Pro, putting the Mac Pro to sleep and waking it makes it look again. It takes about a minute.")
+        }
+        .alert("The Mac Pro is still asleep", isPresented: wake ? $keyboard.napStuck : .constant(false)) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("Press a key on its keyboard to wake it.")
+        }
     }
 
     private var chip: some View {

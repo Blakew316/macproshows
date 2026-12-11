@@ -274,6 +274,77 @@ func phoneTests() {
         equal(mods.said?.spoken ?? "", "Shift held on the Mac Pro")
     }
 
+    test("Display nap: offered only to a Mac Pro that sees no screen and wakes for the network") {
+        check(DisplayNap.offered(womp: true, screens: []))
+        check(!DisplayNap.offered(womp: false, screens: []), "one that wouldn't wake is never put to sleep from here")
+        check(!DisplayNap.offered(womp: nil, screens: []), "nor one that doesn't say")
+        check(!DisplayNap.offered(womp: true, screens: ["SNY 1920×1080 60 Hz"]), "one that sees its screen needs none")
+        check(!DisplayNap.offered(womp: true, screens: nil), "nor one that says nothing of its screens")
+    }
+
+    test("Display nap: it's left to sleep, called until it's back, then lit and asked to look") {
+        var nap = DisplayNap()
+        var did: [String] = []
+        // There for 11 s (going to sleep, and the meeting point noticing), away until 31 s, then back; it sees
+        // its screen from 37 s.
+        for second in 0...60 {
+            let now = Double(second)
+            let there = now < 11 || now >= 31
+            let screens: [String] = now >= 37 ? ["SNY 1920×1080 60 Hz"] : []
+            let doing = nap.next(at: now, there: there, screens: screens)
+            if doing != .wait { did.append("\(second) \(doing)") }
+            if doing == .found || doing == .missed || doing == .stuck { break }
+        }
+        equal(did, ["19 call", "24 call", "29 call", "31 light", "37 found"])
+    }
+
+    test("Display nap: it isn't called while it's still going to sleep") {
+        var nap = DisplayNap()
+        equal(nap.next(at: 0, there: true, screens: []), .wait)
+        equal(nap.next(at: 12, there: false, screens: []), .wait, "just gone")
+        equal(nap.next(at: 12 + DisplayNap.asleep - 1, there: false, screens: []), .wait)
+        equal(nap.next(at: 12 + DisplayNap.asleep, there: false, screens: []), .call)
+        equal(nap.next(at: 12 + DisplayNap.asleep + 1, there: false, screens: []), .wait, "one call at a time")
+        equal(nap.next(at: 12 + DisplayNap.asleep + DisplayNap.between, there: false, screens: []), .call)
+    }
+
+    test("Display nap: a Mac Pro that never comes back is said to be asleep") {
+        var nap = DisplayNap()
+        var calls = 0
+        var end: DisplayNap.Doing = .wait
+        var at = 0.0
+        while at < 300 {
+            let doing = nap.next(at: at, there: at < 5, screens: [])
+            if doing == .call { calls += 1 }
+            if doing != .wait && doing != .call { end = doing; break }
+            at += 1
+        }
+        equal(end, .stuck)
+        check(calls >= 10, "called many times first: \(calls)")
+        check(at <= 5 + DisplayNap.asleep + DisplayNap.calling + 2, "and not for ever: \(at) s")
+    }
+
+    test("Display nap: back, and still no screen, is said so") {
+        var nap = DisplayNap()
+        _ = nap.next(at: 10, there: false, screens: [])
+        equal(nap.next(at: 30, there: true, screens: []), .light)
+        equal(nap.next(at: 31, there: true, screens: []), .wait, "lit and asked once")
+        equal(nap.next(at: 30 + DisplayNap.finding - 1, there: true, screens: []), .wait)
+        equal(nap.next(at: 30 + DisplayNap.finding, there: true, screens: []), .missed)
+        check(DisplayNap.finding >= DisplayNap.lit + DisplayWake.looking, "it's given the whole of its own look")
+    }
+
+    test("Display nap: a Mac Pro that never went to sleep isn't waited on for ever") {
+        var nap = DisplayNap()
+        equal(nap.next(at: DisplayNap.going - 1, there: true, screens: []), .wait)
+        equal(nap.next(at: DisplayNap.going, there: true, screens: []), .missed)
+    }
+
+    test("Display nap: a screen it saw before it slept doesn't count as found") {
+        var nap = DisplayNap()
+        equal(nap.next(at: 1, there: true, screens: ["SNY 1920×1080 60 Hz"]), .wait, "only once it's been away and back")
+    }
+
     test("Display: a Mac Pro that can look for its screens again is asked to, and that's all") {
         for asleep in [true, false, nil] as [Bool?] {
             let steps = DisplayWake.steps(asleep: asleep, looks: true)

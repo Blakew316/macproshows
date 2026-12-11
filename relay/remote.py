@@ -78,8 +78,9 @@ queue = []          # (when, command) waiting for the Mac Pro
 replies = {}        # reply id -> answer
 pongs = {}          # a connected phone's id -> the pings the Mac Pro has handed back for it
 # "seen" is when something last came from the Mac Pro; "lan" its network cards (wol.clean), for waking it.
+# "told" is what the log last had of the Mac Pro's own word of itself (told(), below).
 state = {"value": {}, "library": {"movies": [], "shows": []}, "seen": 0.0, "asked": 0.0, "version": 0, "stream": 0,
-         "lan": []}
+         "lan": [], "told": ""}
 
 # What may still be done a little late (the Mac Pro away for a moment, then back): what the phone asked to play, a
 # seek, the volume. Everything else is of the moment (the pointer, a key, the password to unlock with) and is never
@@ -88,13 +89,58 @@ LATER = {"toggle", "seek", "seekTo", "close", "fullscreen", "play", "open", "pla
          "sendLibrary", "setText", "episodes"}
 
 
+# What the log says was asked of the Mac Pro, and whether it was handed on: its display, its sleep and its lock, by
+# name only (never what came with it: an unlock carries the password). With the Mac Pro's own word of itself (told),
+# that's what there is to read when its screen shows nothing: nobody logs in to the Mac Pro to look. (On the home
+# network the phone asks the Mac Pro straight, and nothing of that passes here: the Mac Pro says so itself.)
+NOTED = ("wake", "displayWake", "displaySleep", "sleep", "lock", "unlock", "update")
+
+
+def noted(c):
+    """The name of what [c] asks, when the log keeps it; else None."""
+    op = c.get("op") if isinstance(c, dict) else None
+    return op if isinstance(op, str) and op in NOTED else None
+
+
+def told(value):
+    """The Mac Pro's word of itself, for the log: "build 82, display lit, unlocked, sees SNY 1920×1080 60 Hz, wakes
+    for the network"."""
+    if not isinstance(value, dict):
+        return ""
+    words = []
+    build = value.get("build")
+    if isinstance(build, int) and not isinstance(build, bool):
+        words.append("build %d" % build)
+    if isinstance(value.get("asleep"), bool):
+        words.append("display dark" if value["asleep"] else "display lit")
+    if isinstance(value.get("locked"), bool):
+        words.append("locked" if value["locked"] else "unlocked")
+    screens = value.get("screens")
+    if isinstance(screens, list):
+        seen = [s[:40] for s in screens if isinstance(s, str)][:8]
+        words.append("sees " + (", ".join(seen) if seen else "no screen"))
+    elif words:
+        words.append("doesn't say which screens it sees")
+    # (Whether the Mac Studio can wake it once it sleeps: the phone offers to sleep and wake it only then.)
+    if isinstance(value.get("womp"), bool):
+        words.append("wakes for the network" if value["womp"] else "doesn't wake for the network")
+    # (One line of the log, whatever the screen calls itself.)
+    return "".join(ch for ch in ", ".join(words) if ch.isprintable())
+
+
 def push(cmds):
     """Commands for the Mac Pro (with `cond` held)."""
     now = time.time()
     here = online()
     for c in cmds:
-        if isinstance(c, dict) and (here or c.get("op") in LATER):
+        if not isinstance(c, dict):
+            continue
+        op = c.get("op")
+        kept = here or (isinstance(op, str) and op in LATER)
+        if kept:
             queue.append((now, c))
+        if noted(c):
+            log("asked of the Mac Pro: %s%s" % (op, "" if kept else ", which isn't there: not kept"))
     del queue[:-500]
     cond.notify_all()
 
@@ -102,7 +148,14 @@ def push(cmds):
 def take():
     """What's waiting and still fresh (with `cond` held)."""
     now = time.time()
-    got = [c for t, c in queue if now - t < (20 if c.get("op") in LATER else 2.5)]
+    got = []
+    for t, c in queue:
+        op = c.get("op")
+        fresh = now - t < (20 if isinstance(op, str) and op in LATER else 2.5)
+        if fresh:
+            got.append(c)
+        if noted(c):
+            log("%s: %s" % ("handed to the Mac Pro" if fresh else "too old to hand to the Mac Pro (%.1f s)" % (now - t), op))
     del queue[:]
     return got
 
@@ -494,6 +547,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             b = {}
         if path == "/mac/state":
             cards = wol.clean(b.get("lan"))
+            word = told(b)
             with cond:
                 # The same state again is the Mac Pro saying it's still there: nothing for the phones in that.
                 if b != state["value"]:
@@ -503,8 +557,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 keep = bool(cards) and cards != state["lan"]
                 if keep:
                     state["lan"] = cards
+                news = bool(word) and word != state["told"]
+                if news:
+                    state["told"] = word
             if keep:
                 save_mac(cards)
+            if news:
+                log("the Mac Pro says: " + word)
             return self.answer(200, {"ok": True})
         if path == "/mac/pong":
             with cond:
